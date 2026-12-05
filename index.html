@@ -1,0 +1,3000 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!--
+    Seguridad: misma política que envía el servidor como cabecera HTTP
+    (middleware/securityHeaders.js). La cabecera es la principal; esta etiqueta
+    es un respaldo. frame-ancestors solo funciona como cabecera, por eso no está aquí.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-EUpDE4bCDZ7V8nDcT9DKv/LJAHn2/stMl35Uy4pAw6c='; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Planifica las recetas de la semana y genera la lista de compra.">
+  <title>Planificador de recetas</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/atkinson-next-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/young-serif-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/estilos.css">
+</head>
+<body>
+  <a class="saltar" id="saltar" href="#contenido">Saltar al contenido</a>
+
+  <header class="cabecera">
+    <div class="cabecera-interior">
+      <p class="marca">Planificador de recetas</p>
+      <div class="estado-api" id="estado-api" data-estado="revisando">
+        <span class="estado-punto" aria-hidden="true"></span>
+        <span id="estado-api-texto" role="status">Conectando…</span>
+        <button type="button" class="boton-cabecera" id="estado-api-reintentar" hidden>Reintentar</button>
+      </div>
+      <nav class="navegacion" aria-label="Secciones">
+        <a href="#plan">Plan semanal</a>
+        <a href="#lista">Lista de compra</a>
+        <a href="#recetas">Recetas</a>
+        <a href="#ingredientes">Ingredientes</a>
+      </nav>
+    </div>
+  </header>
+
+  <noscript>
+    <p class="sin-js">Esta aplicación necesita JavaScript activado para comunicarse con la API.</p>
+  </noscript>
+
+  <main id="contenido">
+
+    <!-- ============================================================ PLAN SEMANAL -->
+    <section id="vista-plan" class="vista" aria-labelledby="titulo-plan">
+      <div class="vista-cabecera">
+        <h1 id="titulo-plan" tabindex="-1">Plan semanal</h1>
+        <p class="vista-intro">Elige qué cocinar cada día. Al crear el plan se genera tu lista de compra con los ingredientes ya sumados.</p>
+      </div>
+
+      <form id="form-plan" class="form-plan" novalidate>
+        <div class="resumen-errores" role="alert" tabindex="-1" hidden></div>
+
+        <fieldset class="grupo-fechas">
+          <legend>Semana</legend>
+          <div class="fila-campos fila-fechas">
+            <div class="campo">
+              <label for="plan-inicio">Desde</label>
+              <input id="plan-inicio" name="fecha_inicio" type="date" min="2000-01-01" max="2100-12-31" required>
+            </div>
+            <div class="campo">
+              <label for="plan-fin">Hasta</label>
+              <input id="plan-fin" name="fecha_fin" type="date" min="2000-01-01" max="2100-12-31" required>
+            </div>
+          </div>
+          <p class="rango" id="plan-rango"></p>
+        </fieldset>
+
+        <fieldset class="grupo-menu" id="plan-menu">
+          <legend>Menú</legend>
+          <p class="campo-error" id="plan-menu-error"></p>
+          <ol class="dias" id="plan-dias"></ol>
+        </fieldset>
+
+        <div class="acciones">
+          <button type="submit" class="boton boton-primario" id="plan-crear">Crear plan y generar lista</button>
+          <button type="button" class="boton" id="plan-vaciar">Vaciar menú</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ============================================================ LISTA DE COMPRA -->
+    <section id="vista-lista" class="vista" aria-labelledby="titulo-lista" hidden>
+      <div class="vista-cabecera">
+        <h1 id="titulo-lista" tabindex="-1">Lista de compra</h1>
+        <p class="vista-intro">Marca lo que ya echaste al carrito. Cada marca se guarda al instante.</p>
+      </div>
+
+      <div class="lista-distribucion">
+        <div class="lista-panel">
+          <form id="form-lista" class="form-lista" novalidate>
+            <div class="campo">
+              <label for="lista-plan">Número de plan</label>
+              <div class="campo-con-boton">
+                <input id="lista-plan" name="id_plan" type="text" inputmode="numeric" autocomplete="off" spellcheck="false">
+                <button type="submit" class="boton">Ver lista</button>
+              </div>
+            </div>
+          </form>
+          <div id="lista-recientes" class="lista-recientes"></div>
+        </div>
+        <div id="lista-ticket" class="lista-ticket"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================ RECETAS -->
+    <section id="vista-recetas" class="vista" aria-labelledby="titulo-recetas" hidden>
+      <div class="vista-cabecera con-accion">
+        <div>
+          <h1 id="titulo-recetas" tabindex="-1">Recetas</h1>
+          <p class="vista-intro">Busca, revisa y mantén al día las recetas que puedes poner en tus planes.</p>
+        </div>
+        <button type="button" class="boton boton-primario" id="receta-nueva">Nueva receta</button>
+      </div>
+
+      <form id="form-filtros-recetas" class="filtros" role="search" novalidate>
+        <div class="campo">
+          <label for="recetas-buscar">Buscar por nombre</label>
+          <input id="recetas-buscar" type="search" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="campo">
+          <label for="recetas-categoria">Que usen ingredientes de</label>
+          <select id="recetas-categoria">
+            <option value="">Todas las categorías</option>
+          </select>
+        </div>
+      </form>
+
+      <p id="recetas-conteo" class="conteo" role="status"></p>
+      <div id="recetas-lista"></div>
+    </section>
+
+    <!-- ============================================================ INGREDIENTES Y CATEGORÍAS -->
+    <section id="vista-ingredientes" class="vista" aria-labelledby="titulo-ingredientes" hidden>
+      <div class="vista-cabecera">
+        <h1 id="titulo-ingredientes" tabindex="-1">Ingredientes y categorías</h1>
+        <p class="vista-intro">Los ingredientes forman las recetas. Las categorías agrupan la lista de compra por sección del supermercado.</p>
+      </div>
+
+      <div class="catalogo">
+        <section class="catalogo-categorias" aria-labelledby="titulo-categorias">
+          <h2 id="titulo-categorias">Categorías</h2>
+          <form id="form-categoria" class="form-categoria" novalidate>
+            <div class="resumen-errores" role="alert" tabindex="-1" hidden></div>
+            <div class="campo">
+              <label for="categoria-nombre">Nueva categoría</label>
+              <div class="campo-con-boton">
+                <input id="categoria-nombre" name="nombre" type="text" autocomplete="off">
+                <button type="submit" class="boton" id="categoria-crear">Añadir</button>
+              </div>
+            </div>
+          </form>
+          <ul id="categorias-lista" class="categorias"></ul>
+        </section>
+
+        <section class="catalogo-ingredientes" aria-labelledby="titulo-lista-ingredientes">
+          <h2 id="titulo-lista-ingredientes">Ingredientes</h2>
+          <form id="form-ingrediente" class="form-ingrediente" novalidate>
+            <div class="resumen-errores" role="alert" tabindex="-1" hidden></div>
+            <fieldset>
+              <legend id="ingrediente-form-titulo">Nuevo ingrediente</legend>
+              <div class="fila-campos">
+                <div class="campo">
+                  <label for="ingrediente-nombre">Nombre</label>
+                  <input id="ingrediente-nombre" name="nombre" type="text" autocomplete="off">
+                </div>
+                <div class="campo">
+                  <label for="ingrediente-categoria">Categoría <span class="opcional">(opcional)</span></label>
+                  <select id="ingrediente-categoria" name="id_categoria">
+                    <option value="">Sin categoría</option>
+                  </select>
+                </div>
+              </div>
+              <div class="acciones">
+                <button type="submit" class="boton boton-primario" id="ingrediente-guardar">Añadir ingrediente</button>
+                <button type="button" class="boton" id="ingrediente-cancelar" hidden>Cancelar edición</button>
+              </div>
+            </fieldset>
+          </form>
+
+          <div class="filtros filtros-compactos">
+            <div class="campo">
+              <label for="ingredientes-buscar">Filtrar por nombre</label>
+              <input id="ingredientes-buscar" type="search" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="campo">
+              <label for="ingredientes-filtro">Categoría</label>
+              <select id="ingredientes-filtro">
+                <option value="">Todas</option>
+                <option value="sin">Sin categoría</option>
+              </select>
+            </div>
+          </div>
+          <p id="ingredientes-conteo" class="conteo" role="status"></p>
+          <div id="ingredientes-lista"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============================================================ DIÁLOGO: DETALLE DE RECETA -->
+  <dialog id="dialogo-receta" class="dialogo" aria-labelledby="receta-detalle-titulo">
+    <div class="dialogo-cabecera">
+      <h2 id="receta-detalle-titulo">Receta</h2>
+    </div>
+    <div class="dialogo-cuerpo" id="receta-detalle-cuerpo"></div>
+    <div class="dialogo-pie">
+      <button type="button" class="boton" data-cerrar>Cerrar</button>
+      <button type="button" class="boton boton-primario" id="receta-detalle-editar">Editar receta</button>
+    </div>
+  </dialog>
+
+  <!-- ============================================================ DIÁLOGO: CREAR / EDITAR RECETA -->
+  <dialog id="dialogo-receta-form" class="dialogo dialogo-ancho" aria-labelledby="receta-form-titulo">
+    <form id="form-receta" novalidate>
+      <div class="dialogo-cabecera">
+        <h2 id="receta-form-titulo">Nueva receta</h2>
+      </div>
+      <div class="dialogo-cuerpo">
+        <div class="resumen-errores" role="alert" tabindex="-1" hidden></div>
+        <fieldset id="receta-campos" class="sin-marco">
+          <legend class="sr-only">Datos de la receta</legend>
+
+          <div class="campo">
+            <label for="receta-nombre">Nombre</label>
+            <input id="receta-nombre" name="nombre" type="text" autocomplete="off" aria-describedby="receta-nombre-contador">
+            <p class="contador" id="receta-nombre-contador"></p>
+          </div>
+
+          <div class="campo">
+            <label for="receta-descripcion">Descripción <span class="opcional">(opcional)</span></label>
+            <textarea id="receta-descripcion" name="descripcion" rows="3" aria-describedby="receta-descripcion-contador"></textarea>
+            <p class="contador" id="receta-descripcion-contador"></p>
+          </div>
+
+          <div class="fila-campos fila-numeros">
+            <div class="campo">
+              <label for="receta-tiempo">Tiempo en minutos <span class="opcional">(opcional)</span></label>
+              <input id="receta-tiempo" name="tiempo_preparacion" type="text" inputmode="numeric" autocomplete="off">
+            </div>
+            <div class="campo">
+              <label for="receta-porciones">Porciones <span class="opcional">(opcional)</span></label>
+              <input id="receta-porciones" name="porciones" type="text" inputmode="numeric" autocomplete="off">
+            </div>
+            <div class="campo">
+              <label for="receta-calorias">Calorías en kcal <span class="opcional">(opcional)</span></label>
+              <input id="receta-calorias" name="calorias_estimadas" type="text" inputmode="numeric" autocomplete="off">
+            </div>
+          </div>
+
+          <fieldset id="receta-ingredientes" class="grupo-ingredientes" aria-describedby="receta-ingredientes-ayuda">
+            <legend>Ingredientes</legend>
+            <p class="ayuda" id="receta-ingredientes-ayuda">La cantidad puede ser un número (1.5) o una fracción (1/2). Las filas vacías se ignoran.</p>
+            <p class="campo-error" id="receta-ingredientes-error"></p>
+            <ol id="receta-ingredientes-filas" class="filas-ingredientes"></ol>
+            <button type="button" class="boton" id="receta-agregar-ingrediente">Añadir otro ingrediente</button>
+          </fieldset>
+        </fieldset>
+      </div>
+      <div class="dialogo-pie">
+        <button type="button" class="boton" data-cerrar>Cancelar</button>
+        <button type="submit" class="boton boton-primario" id="receta-guardar">Crear receta</button>
+      </div>
+    </form>
+  </dialog>
+
+  <datalist id="unidades-comunes">
+    <option value="unidad"></option>
+    <option value="g"></option>
+    <option value="kg"></option>
+    <option value="lb"></option>
+    <option value="oz"></option>
+    <option value="ml"></option>
+    <option value="l"></option>
+    <option value="taza"></option>
+    <option value="cucharada"></option>
+    <option value="cucharadita"></option>
+    <option value="pizca"></option>
+    <option value="hojas"></option>
+    <option value="diente"></option>
+    <option value="lata"></option>
+  </datalist>
+
+  <!-- ============================================================ DIÁLOGO: CONFIRMAR -->
+  <dialog id="dialogo-confirmar" class="dialogo dialogo-pequeno" role="alertdialog" aria-labelledby="confirmar-titulo" aria-describedby="confirmar-mensaje">
+    <form method="dialog">
+      <div class="dialogo-cuerpo">
+        <h2 id="confirmar-titulo"></h2>
+        <p id="confirmar-mensaje"></p>
+      </div>
+      <div class="dialogo-pie">
+        <button type="submit" value="no" class="boton" id="confirmar-no">Cancelar</button>
+        <button type="submit" value="si" class="boton boton-peligro" id="confirmar-si">Eliminar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="avisos" class="avisos" role="status" aria-live="polite"></div>
+<script>
+(() => {
+  var __defProp = Object.defineProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+
+  // ../recetas-fullstack/docs/js/demo/servidor-demo.js
+  var CLAVE = "recetas-demo-v2";
+  var DIAS = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"];
+  var MSG_FK = "Referencia inv\xE1lida: el registro relacionado no existe.";
+  function datosIniciales() {
+    return {
+      seq: { categoria: 6, ingrediente: 45, receta: 23, plan: 1, plan_dia: 3, lista: 1, item: 9 },
+      usuarios: [{ id_usuario: 1 }, { id_usuario: 2 }],
+      categorias: ["Vegetales", "Proteinas", "Lacteos", "Granos", "Condimentos", "Frutas"].map((nombre, i) => ({
+        id_categoria: i + 1,
+        nombre
+      })),
+      ingredientes: [
+        ["Tomate", 1],
+        ["Cebolla", 1],
+        ["Lechuga", 1],
+        ["Pechuga de pollo", 2],
+        ["Huevo", 2],
+        ["Queso", 3],
+        ["Leche", 3],
+        ["Arroz", 4],
+        ["Pasta", 4],
+        ["Sal", 5],
+        ["Pimienta", 5],
+        ["Aceite de oliva", 5],
+        ["Zanahoria", 1],
+        ["Papa", 1],
+        ["Ajo", 1],
+        ["Pimiento", 1],
+        ["Espinaca", 1],
+        ["Calabac\xEDn", 1],
+        ["Champi\xF1ones", 1],
+        ["Aguacate", 1],
+        ["Br\xF3coli", 1],
+        ["Lim\xF3n", 1],
+        ["Carne molida", 2],
+        ["Salm\xF3n", 2],
+        ["At\xFAn en lata", 2],
+        ["Camarones", 2],
+        ["Frijoles negros", 2],
+        ["Garbanzos", 2],
+        ["Lentejas", 2],
+        ["Tofu", 2],
+        ["Mantequilla", 3],
+        ["Yogur natural", 3],
+        ["Crema", 3],
+        ["Pan", 4],
+        ["Tortillas de ma\xEDz", 4],
+        ["Harina de trigo", 4],
+        ["Avena", 4],
+        ["Quinoa", 4],
+        ["Salsa de soya", 5],
+        ["Comino", 5],
+        ["Or\xE9gano", 5],
+        ["Piment\xF3n", 5],
+        ["Caldo de pollo", 5],
+        ["Pl\xE1tano", 6],
+        ["Manzana", 6]
+      ].map(([nombre, id_categoria], i) => ({ id_ingrediente: i + 1, nombre, id_categoria })),
+      recetas: [
+        [1, "Ensalada de pollo", "Ensalada fresca con pollo a la plancha", 20, 2, 350],
+        [2, "Arroz con huevo", "Arroz salteado con huevo y cebolla", 25, 3, 420],
+        [3, "Pasta con queso", "Pasta sencilla con salsa de queso", 15, 2, 500],
+        [4, "Tacos de pollo", "Tortillas de ma\xEDz con pollo salteado, cebolla y aguacate", 25, 3, 480],
+        [5, "Sopa de lentejas", "Sopa espesa de lentejas con zanahoria y ajo", 45, 4, 380],
+        [6, "Salm\xF3n al horno", "Filete de salm\xF3n con lim\xF3n y aceite de oliva", 30, 2, 520],
+        [7, "Tortilla de papas", "Tortilla espa\xF1ola de papa, huevo y cebolla", 35, 4, 430],
+        [8, "Pasta con camarones", "Pasta al ajillo con camarones y lim\xF3n", 25, 2, 560],
+        [9, "Ensalada de garbanzos", "Garbanzos con tomate, cebolla y pimiento", 15, 2, 340],
+        [10, "Hamburguesas caseras", "Hamburguesas de carne molida con queso y lechuga", 30, 4, 610],
+        [11, "Arroz con frijoles negros", "Arroz blanco con frijoles negros y sofrito", 40, 4, 450],
+        [12, "Panqueques de avena", "Panqueques con avena, pl\xE1tano y leche", 20, 2, 360],
+        [13, "Crema de br\xF3coli", "Crema suave de br\xF3coli y papa", 30, 4, 290],
+        [14, "Salteado de tofu", "Tofu salteado con br\xF3coli y salsa de soya", 20, 2, 330],
+        [15, "Quinoa con vegetales", "Quinoa con calabac\xEDn, pimiento y espinaca", 25, 3, 370],
+        [16, "Omelette de champi\xF1ones", "Omelette con champi\xF1ones, queso y espinaca", 15, 1, 380],
+        [17, "Pollo al curry suave", "Pollo guisado con crema, cebolla y piment\xF3n", 40, 4, 540],
+        [18, "S\xE1ndwich de at\xFAn", "Pan con at\xFAn, tomate y lechuga", 10, 2, 410],
+        [19, "Papas al horno con pollo", "Pollo y papas al horno con or\xE9gano", 50, 4, 570],
+        [20, "Guacamole con tortillas", "Aguacate machacado con tomate, cebolla y lim\xF3n", 15, 4, 310],
+        [21, "Pizza casera de queso", "Masa casera con salsa de tomate y queso", 60, 4, 620],
+        [22, "Batido de pl\xE1tano y avena", "Batido con leche, pl\xE1tano, avena y yogur", 5, 1, 280],
+        [23, "Manzanas con yogur", "Postre r\xE1pido de manzana, yogur y avena", 10, 2, 190]
+      ].map(([id_receta, nombre, descripcion, tiempo_preparacion, porciones, calorias_estimadas]) => ({
+        id_receta,
+        nombre,
+        descripcion,
+        tiempo_preparacion,
+        porciones,
+        calorias_estimadas,
+        id_usuario_creador: 1,
+        creado_en: (/* @__PURE__ */ new Date()).toISOString()
+      })),
+      receta_ingredientes: [
+        [1, 4, 1, "unidad"],
+        [1, 3, 2, "hojas"],
+        [1, 10, 1, "pizca"],
+        [2, 8, 1, "taza"],
+        [2, 5, 2, "unidad"],
+        [2, 2, 1, "unidad"],
+        [3, 9, 200, "g"],
+        [3, 6, 100, "g"],
+        [3, 12, 1, "cucharada"],
+        [4, 35, 6, "unidad"],
+        [4, 4, 2, "unidad"],
+        [4, 2, 1, "unidad"],
+        [4, 20, 1, "unidad"],
+        [4, 22, 1, "unidad"],
+        [4, 40, 1, "cucharadita"],
+        [5, 29, 300, "g"],
+        [5, 13, 2, "unidad"],
+        [5, 2, 1, "unidad"],
+        [5, 15, 2, "diente"],
+        [5, 43, 1, "l"],
+        [5, 40, 1, "cucharadita"],
+        [6, 24, 2, "unidad"],
+        [6, 22, 1, "unidad"],
+        [6, 12, 1, "cucharada"],
+        [6, 10, 1, "pizca"],
+        [6, 11, 1, "pizca"],
+        [7, 14, 4, "unidad"],
+        [7, 5, 6, "unidad"],
+        [7, 2, 1, "unidad"],
+        [7, 12, 3, "cucharada"],
+        [7, 10, 1, "pizca"],
+        [8, 9, 200, "g"],
+        [8, 26, 250, "g"],
+        [8, 15, 3, "diente"],
+        [8, 22, 1, "unidad"],
+        [8, 12, 2, "cucharada"],
+        [9, 28, 1, "lata"],
+        [9, 1, 2, "unidad"],
+        [9, 2, 1, "unidad"],
+        [9, 16, 1, "unidad"],
+        [9, 22, 1, "unidad"],
+        [9, 12, 1, "cucharada"],
+        [10, 23, 500, "g"],
+        [10, 34, 4, "unidad"],
+        [10, 6, 100, "g"],
+        [10, 3, 4, "hojas"],
+        [10, 1, 1, "unidad"],
+        [10, 10, 1, "pizca"],
+        [11, 8, 2, "taza"],
+        [11, 27, 1, "lata"],
+        [11, 2, 1, "unidad"],
+        [11, 16, 1, "unidad"],
+        [11, 15, 2, "diente"],
+        [11, 40, 1, "cucharadita"],
+        [12, 37, 1, "taza"],
+        [12, 44, 1, "unidad"],
+        [12, 5, 1, "unidad"],
+        [12, 7, 0.5, "taza"],
+        [12, 31, 1, "cucharada"],
+        [13, 21, 2, "unidad"],
+        [13, 14, 1, "unidad"],
+        [13, 2, 1, "unidad"],
+        [13, 33, 0.5, "taza"],
+        [13, 43, 0.5, "l"],
+        [14, 30, 300, "g"],
+        [14, 21, 1, "unidad"],
+        [14, 13, 1, "unidad"],
+        [14, 39, 2, "cucharada"],
+        [14, 15, 2, "diente"],
+        [15, 38, 1, "taza"],
+        [15, 18, 1, "unidad"],
+        [15, 16, 1, "unidad"],
+        [15, 17, 2, "taza"],
+        [15, 12, 1, "cucharada"],
+        [16, 5, 3, "unidad"],
+        [16, 19, 100, "g"],
+        [16, 6, 50, "g"],
+        [16, 17, 1, "taza"],
+        [16, 31, 1, "cucharada"],
+        [17, 4, 3, "unidad"],
+        [17, 2, 1, "unidad"],
+        [17, 33, 0.5, "taza"],
+        [17, 42, 1, "cucharadita"],
+        [17, 8, 2, "taza"],
+        [17, 15, 2, "diente"],
+        [18, 34, 4, "unidad"],
+        [18, 25, 1, "lata"],
+        [18, 1, 1, "unidad"],
+        [18, 3, 2, "hojas"],
+        [18, 32, 2, "cucharada"],
+        [19, 4, 4, "unidad"],
+        [19, 14, 4, "unidad"],
+        [19, 41, 1, "cucharadita"],
+        [19, 12, 2, "cucharada"],
+        [19, 15, 3, "diente"],
+        [20, 20, 3, "unidad"],
+        [20, 1, 1, "unidad"],
+        [20, 2, 0.5, "unidad"],
+        [20, 22, 1, "unidad"],
+        [20, 35, 8, "unidad"],
+        [21, 36, 3, "taza"],
+        [21, 1, 3, "unidad"],
+        [21, 6, 200, "g"],
+        [21, 12, 2, "cucharada"],
+        [21, 41, 1, "cucharadita"],
+        [22, 44, 1, "unidad"],
+        [22, 37, 0.5, "taza"],
+        [22, 7, 1, "taza"],
+        [22, 32, 3, "cucharada"],
+        [23, 45, 2, "unidad"],
+        [23, 32, 1, "taza"],
+        [23, 37, 2, "cucharada"]
+      ].map(([id_receta, id_ingrediente, cantidad, unidad]) => ({ id_receta, id_ingrediente, cantidad, unidad })),
+      planes: [{ id_plan: 1, id_usuario: 1, fecha_inicio: "2026-10-19", fecha_fin: "2026-10-25" }],
+      plan_dia: [
+        { id_plan_dia: 1, id_plan: 1, id_receta: 1, dia_semana: "lunes" },
+        { id_plan_dia: 2, id_plan: 1, id_receta: 2, dia_semana: "martes" },
+        { id_plan_dia: 3, id_plan: 1, id_receta: 3, dia_semana: "miercoles" }
+      ],
+      listas: [{ id_lista: 1, id_usuario: 1, id_plan: 1 }],
+      items: [
+        [4, 1, "unidad", false],
+        [3, 2, "hojas", false],
+        [10, 2, "pizca", true],
+        [8, 1, "taza", false],
+        [5, 2, "unidad", false],
+        [2, 1, "unidad", false],
+        [9, 200, "g", false],
+        [6, 100, "g", false],
+        [12, 1, "cucharada", false]
+      ].map(([id_ingrediente, cantidad_total, unidad, comprado], i) => ({
+        id_item: i + 1,
+        id_lista: 1,
+        id_ingrediente,
+        cantidad_total,
+        unidad,
+        comprado
+      }))
+    };
+  }
+  var bd;
+  function cargar() {
+    try {
+      const guardado = JSON.parse(localStorage.getItem(CLAVE));
+      if (guardado && guardado.seq && Array.isArray(guardado.recetas)) return guardado;
+    } catch {
+    }
+    return datosIniciales();
+  }
+  function guardar() {
+    try {
+      localStorage.setItem(CLAVE, JSON.stringify(bd));
+    } catch {
+    }
+  }
+  bd = cargar();
+  var ErrorHttp = class extends Error {
+    constructor(estado, mensaje, detalles) {
+      super(mensaje);
+      this.estado = estado;
+      this.detalles = detalles;
+    }
+  };
+  var invalido = (detalles) => new ErrorHttp(400, "Validaci\xF3n fallida.", detalles);
+  var noEncontrado = (m) => new ErrorHttp(404, m);
+  var conflicto = () => new ErrorHttp(409, "El registro ya existe (violaci\xF3n de restricci\xF3n UNIQUE).");
+  var refInvalida = () => new ErrorHttp(400, MSG_FK);
+  var reglas = {
+    textoObligatorio: (v, max = 255) => {
+      if (v === void 0 || v === null || String(v).trim() === "") return "es obligatorio";
+      if (typeof v !== "string") return "debe ser texto";
+      if (v.length > max) return `no puede tener m\xE1s de ${max} caracteres`;
+      return null;
+    },
+    textoOpcional: (v, max = 255) => {
+      if (v === void 0 || v === null) return null;
+      if (typeof v !== "string") return "debe ser texto";
+      if (v.length > max) return `no puede tener m\xE1s de ${max} caracteres`;
+      return null;
+    },
+    enteroPositivoObligatorio: (v) => {
+      if (v === void 0 || v === null || v === "") return "es obligatorio";
+      const n = Number(v);
+      return !Number.isInteger(n) || n <= 0 ? "debe ser un entero positivo" : null;
+    },
+    enteroPositivoOpcional: (v) => {
+      if (v === void 0 || v === null || v === "") return null;
+      const n = Number(v);
+      return !Number.isInteger(n) || n <= 0 ? "debe ser un entero positivo" : null;
+    },
+    enteroNoNegativoOpcional: (v) => {
+      if (v === void 0 || v === null || v === "") return null;
+      const n = Number(v);
+      return !Number.isInteger(n) || n < 0 ? "debe ser un entero mayor o igual a 0" : null;
+    },
+    fecha: (v) => {
+      if (v === void 0 || v === null || String(v).trim() === "") return "es obligatorio";
+      return Number.isNaN(Date.parse(v)) ? "debe ser una fecha v\xE1lida (YYYY-MM-DD)" : null;
+    },
+    booleano: (v) => typeof v !== "boolean" ? "debe ser true o false" : null
+  };
+  function exigir(errores) {
+    const detalles = Object.fromEntries(Object.entries(errores).filter(([, m]) => m));
+    if (Object.keys(detalles).length) throw invalido(detalles);
+  }
+  function validarIngredientes(lista) {
+    if (lista === void 0) return null;
+    if (!Array.isArray(lista)) return "debe ser un arreglo de ingredientes";
+    for (const [i, ing] of lista.entries()) {
+      if (!ing || typeof ing !== "object") return `ingredientes[${i}] debe ser un objeto`;
+      if (!Number.isInteger(ing.id_ingrediente) || ing.id_ingrediente <= 0)
+        return `ingredientes[${i}].id_ingrediente debe ser un entero positivo`;
+      if (typeof ing.cantidad !== "number" || ing.cantidad <= 0)
+        return `ingredientes[${i}].cantidad debe ser un n\xFAmero positivo`;
+      if (!ing.unidad || typeof ing.unidad !== "string") return `ingredientes[${i}].unidad es obligatoria`;
+    }
+    return null;
+  }
+  function idDeRuta(texto) {
+    if (!/^\d+$/.test(texto)) throw new ErrorHttp(400, 'El par\xE1metro "id" debe ser un entero positivo.');
+    const n = Number(texto);
+    if (n > 2147483647) throw new ErrorHttp(400, "Formato de dato inv\xE1lido (tipo incorrecto).");
+    return n;
+  }
+  var decimal = (n) => Number(n).toFixed(2);
+  function comprobarDecimal(lista) {
+    for (const ing of lista) {
+      if (Math.abs(ing.cantidad) >= 1e6 || ing.unidad.length > 20) {
+        throw new ErrorHttp(500, "Ocurri\xF3 un error interno. Intenta de nuevo m\xE1s tarde.");
+      }
+    }
+  }
+  var siguiente = (clave) => ++bd.seq[clave];
+  var porNombre = (a, b) => a.nombre.localeCompare(b.nombre, "es");
+  function categoriasListar() {
+    return [...bd.categorias].sort(porNombre);
+  }
+  function categoriasCrear(cuerpo) {
+    exigir({ nombre: reglas.textoObligatorio(cuerpo.nombre, 60) });
+    if (bd.categorias.some((c) => c.nombre === cuerpo.nombre)) throw conflicto();
+    const nueva = { id_categoria: siguiente("categoria"), nombre: cuerpo.nombre };
+    bd.categorias.push(nueva);
+    return [201, nueva];
+  }
+  function categoriasEliminar(id) {
+    const i = bd.categorias.findIndex((c) => c.id_categoria === id);
+    if (i < 0) throw noEncontrado("Categor\xEDa no encontrada.");
+    bd.categorias.splice(i, 1);
+    for (const ing of bd.ingredientes) if (ing.id_categoria === id) ing.id_categoria = null;
+    return [204, null];
+  }
+  function conCategoria(ing) {
+    const cat = bd.categorias.find((c) => c.id_categoria === ing.id_categoria);
+    return { ...ing, categoria_nombre: cat ? cat.nombre : null };
+  }
+  function ingredientesListar(consulta) {
+    let lista = bd.ingredientes;
+    if (consulta.categoria) lista = lista.filter((i) => String(i.id_categoria) === consulta.categoria);
+    return [...lista].sort(porNombre).map(conCategoria);
+  }
+  function validarIngrediente(cuerpo) {
+    exigir({
+      nombre: reglas.textoObligatorio(cuerpo.nombre, 100),
+      id_categoria: reglas.enteroPositivoOpcional(cuerpo.id_categoria)
+    });
+    const idCat = cuerpo.id_categoria === void 0 || cuerpo.id_categoria === "" ? null : cuerpo.id_categoria;
+    const categoria = idCat === null ? null : Number(idCat);
+    if (categoria !== null && !bd.categorias.some((c) => c.id_categoria === categoria)) throw refInvalida();
+    return { nombre: cuerpo.nombre, id_categoria: categoria };
+  }
+  function ingredientesCrear(cuerpo) {
+    const datos = validarIngrediente(cuerpo);
+    const nuevo = { id_ingrediente: siguiente("ingrediente"), ...datos };
+    bd.ingredientes.push(nuevo);
+    return [201, nuevo];
+  }
+  function ingredientesActualizar(id, cuerpo) {
+    const datos = validarIngrediente(cuerpo);
+    const ing = bd.ingredientes.find((i) => i.id_ingrediente === id);
+    if (!ing) throw noEncontrado("Ingrediente no encontrado.");
+    Object.assign(ing, datos);
+    return [200, ing];
+  }
+  function ingredientesEliminar(id) {
+    const i = bd.ingredientes.findIndex((x) => x.id_ingrediente === id);
+    if (i < 0) throw noEncontrado("Ingrediente no encontrado.");
+    const enUso = bd.receta_ingredientes.some((r) => r.id_ingrediente === id) || bd.items.some((it) => it.id_ingrediente === id);
+    if (enUso) throw refInvalida();
+    bd.ingredientes.splice(i, 1);
+    return [204, null];
+  }
+  function recetasListar(consulta) {
+    let lista = bd.recetas;
+    if (consulta.categoria) {
+      const ids = new Set(
+        bd.ingredientes.filter((i) => String(i.id_categoria) === consulta.categoria).map((i) => i.id_ingrediente)
+      );
+      const recetasConCategoria = new Set(
+        bd.receta_ingredientes.filter((r) => ids.has(r.id_ingrediente)).map((r) => r.id_receta)
+      );
+      lista = lista.filter((r) => recetasConCategoria.has(r.id_receta));
+    }
+    if (consulta.q) lista = lista.filter((r) => r.nombre.toLowerCase().includes(consulta.q.toLowerCase()));
+    return [...lista].sort(porNombre).map(({ id_receta, nombre, tiempo_preparacion, porciones, calorias_estimadas }) => ({
+      id_receta,
+      nombre,
+      tiempo_preparacion,
+      porciones,
+      calorias_estimadas
+    }));
+  }
+  function recetasObtener(id) {
+    const receta = bd.recetas.find((r) => r.id_receta === id);
+    if (!receta) throw noEncontrado("Receta no encontrada.");
+    const ingredientes2 = bd.receta_ingredientes.filter((r) => r.id_receta === id).map((r) => ({
+      id_ingrediente: r.id_ingrediente,
+      nombre: bd.ingredientes.find((i) => i.id_ingrediente === r.id_ingrediente).nombre,
+      cantidad: decimal(r.cantidad),
+      unidad: r.unidad
+    })).sort(porNombre);
+    return { ...receta, ingredientes: ingredientes2 };
+  }
+  function validarReceta(cuerpo, conCreador) {
+    const errores = {
+      nombre: reglas.textoObligatorio(cuerpo.nombre, 150),
+      descripcion: reglas.textoOpcional(cuerpo.descripcion, 2e3),
+      tiempo_preparacion: reglas.enteroPositivoOpcional(cuerpo.tiempo_preparacion),
+      porciones: reglas.enteroPositivoOpcional(cuerpo.porciones),
+      calorias_estimadas: reglas.enteroNoNegativoOpcional(cuerpo.calorias_estimadas),
+      ingredientes: validarIngredientes(cuerpo.ingredientes)
+    };
+    if (conCreador) errores.id_usuario_creador = reglas.enteroPositivoOpcional(cuerpo.id_usuario_creador);
+    exigir(errores);
+  }
+  function vacioANulo(v) {
+    return v === void 0 || v === "" ? null : v;
+  }
+  function revisarIngredientesDeReceta(lista) {
+    comprobarDecimal(lista);
+    const vistos = /* @__PURE__ */ new Set();
+    for (const ing of lista) {
+      if (!bd.ingredientes.some((i) => i.id_ingrediente === ing.id_ingrediente)) throw refInvalida();
+      if (vistos.has(ing.id_ingrediente)) throw conflicto();
+      vistos.add(ing.id_ingrediente);
+    }
+  }
+  function recetasCrear(cuerpo) {
+    validarReceta(cuerpo, true);
+    const ingredientes2 = cuerpo.ingredientes ?? [];
+    const creador = vacioANulo(cuerpo.id_usuario_creador);
+    if (creador !== null && !bd.usuarios.some((u) => u.id_usuario === Number(creador))) throw refInvalida();
+    revisarIngredientesDeReceta(ingredientes2);
+    const receta = {
+      id_receta: siguiente("receta"),
+      nombre: cuerpo.nombre,
+      descripcion: vacioANulo(cuerpo.descripcion),
+      tiempo_preparacion: vacioANulo(cuerpo.tiempo_preparacion),
+      porciones: vacioANulo(cuerpo.porciones),
+      calorias_estimadas: vacioANulo(cuerpo.calorias_estimadas),
+      id_usuario_creador: creador === null ? null : Number(creador),
+      creado_en: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    bd.recetas.push(receta);
+    for (const ing of ingredientes2) {
+      bd.receta_ingredientes.push({ id_receta: receta.id_receta, ...ing });
+    }
+    return [201, { ...receta, ingredientes: ingredientes2 }];
+  }
+  function recetasActualizar(id, cuerpo) {
+    validarReceta(cuerpo, false);
+    const receta = bd.recetas.find((r) => r.id_receta === id);
+    if (!receta) throw noEncontrado("Receta no encontrada.");
+    if (Array.isArray(cuerpo.ingredientes)) revisarIngredientesDeReceta(cuerpo.ingredientes);
+    Object.assign(receta, {
+      nombre: cuerpo.nombre,
+      descripcion: vacioANulo(cuerpo.descripcion),
+      tiempo_preparacion: vacioANulo(cuerpo.tiempo_preparacion),
+      porciones: vacioANulo(cuerpo.porciones),
+      calorias_estimadas: vacioANulo(cuerpo.calorias_estimadas)
+    });
+    if (Array.isArray(cuerpo.ingredientes)) {
+      bd.receta_ingredientes = bd.receta_ingredientes.filter((r) => r.id_receta !== id);
+      for (const ing of cuerpo.ingredientes) bd.receta_ingredientes.push({ id_receta: id, ...ing });
+    }
+    return [200, receta];
+  }
+  function recetasEliminar(id) {
+    const i = bd.recetas.findIndex((r) => r.id_receta === id);
+    if (i < 0) throw noEncontrado("Receta no encontrada.");
+    if (bd.plan_dia.some((d) => d.id_receta === id)) throw refInvalida();
+    bd.recetas.splice(i, 1);
+    bd.receta_ingredientes = bd.receta_ingredientes.filter((r) => r.id_receta !== id);
+    return [204, null];
+  }
+  function planesCrear(cuerpo) {
+    let errorDias = null;
+    if (!Array.isArray(cuerpo.dias) || cuerpo.dias.length === 0) errorDias = "debe ser un arreglo con al menos un d\xEDa";
+    else {
+      for (const [i, d] of cuerpo.dias.entries()) {
+        if (!d || typeof d !== "object") {
+          errorDias = `dias[${i}] debe ser un objeto`;
+          break;
+        }
+        if (!DIAS.includes(d.dia_semana)) {
+          errorDias = `dias[${i}].dia_semana debe ser uno de: ${DIAS.join(", ")}`;
+          break;
+        }
+        if (!Number.isInteger(d.id_receta) || d.id_receta <= 0) {
+          errorDias = `dias[${i}].id_receta debe ser un entero positivo`;
+          break;
+        }
+      }
+    }
+    exigir({
+      id_usuario: reglas.enteroPositivoObligatorio(cuerpo.id_usuario),
+      fecha_inicio: reglas.fecha(cuerpo.fecha_inicio),
+      fecha_fin: reglas.fecha(cuerpo.fecha_fin),
+      dias: errorDias
+    });
+    if (new Date(cuerpo.fecha_fin) < new Date(cuerpo.fecha_inicio)) {
+      throw invalido({ fecha_fin: "debe ser igual o posterior a fecha_inicio" });
+    }
+    if (!bd.usuarios.some((u) => u.id_usuario === Number(cuerpo.id_usuario))) throw refInvalida();
+    const repetidos = /* @__PURE__ */ new Set();
+    for (const d of cuerpo.dias) {
+      if (!bd.recetas.some((r) => r.id_receta === d.id_receta)) throw refInvalida();
+      if (repetidos.has(d.dia_semana)) throw conflicto();
+      repetidos.add(d.dia_semana);
+    }
+    const plan = {
+      id_plan: siguiente("plan"),
+      id_usuario: Number(cuerpo.id_usuario),
+      fecha_inicio: cuerpo.fecha_inicio,
+      fecha_fin: cuerpo.fecha_fin
+    };
+    bd.planes.push(plan);
+    const dias = cuerpo.dias.map((d) => ({
+      id_plan_dia: siguiente("plan_dia"),
+      id_plan: plan.id_plan,
+      id_receta: d.id_receta,
+      dia_semana: d.dia_semana
+    }));
+    bd.plan_dia.push(...dias);
+    return [201, { ...plan, dias }];
+  }
+  function listaDeCompra(idPlan) {
+    const plan = bd.planes.find((p) => p.id_plan === idPlan);
+    if (!plan) throw noEncontrado("Plan semanal no encontrado.");
+    let lista = bd.listas.find((l) => l.id_plan === idPlan);
+    if (!lista) {
+      lista = { id_lista: siguiente("lista"), id_usuario: plan.id_usuario, id_plan: idPlan };
+      bd.listas.push(lista);
+      const total = /* @__PURE__ */ new Map();
+      for (const dia of bd.plan_dia.filter((d) => d.id_plan === idPlan)) {
+        for (const ri of bd.receta_ingredientes.filter((r) => r.id_receta === dia.id_receta)) {
+          const previo = total.get(ri.id_ingrediente);
+          if (previo) {
+            previo.cantidad += Number(ri.cantidad);
+            if (ri.unidad < previo.unidad) previo.unidad = ri.unidad;
+          } else total.set(ri.id_ingrediente, { cantidad: Number(ri.cantidad), unidad: ri.unidad });
+        }
+      }
+      for (const [id_ingrediente, t] of total) {
+        bd.items.push({
+          id_item: siguiente("item"),
+          id_lista: lista.id_lista,
+          id_ingrediente,
+          cantidad_total: t.cantidad,
+          unidad: t.unidad,
+          comprado: false
+        });
+      }
+    }
+    const grupos = /* @__PURE__ */ new Map();
+    const filas = bd.items.filter((it) => it.id_lista === lista.id_lista).map((it) => {
+      const ing = bd.ingredientes.find((i) => i.id_ingrediente === it.id_ingrediente);
+      const cat = bd.categorias.find((c) => c.id_categoria === ing.id_categoria);
+      return { it, ingrediente: ing.nombre, categoria: cat ? cat.nombre : "Sin categor\xEDa" };
+    }).sort((a, b) => a.categoria.localeCompare(b.categoria, "es") || a.ingrediente.localeCompare(b.ingrediente, "es"));
+    for (const f of filas) {
+      if (!grupos.has(f.categoria)) grupos.set(f.categoria, []);
+      grupos.get(f.categoria).push({
+        id_item: f.it.id_item,
+        ingrediente: f.ingrediente,
+        cantidad_total: decimal(f.it.cantidad_total),
+        unidad: f.it.unidad,
+        comprado: f.it.comprado
+      });
+    }
+    return {
+      id_lista: lista.id_lista,
+      id_plan: idPlan,
+      categorias: [...grupos].map(([nombre, items]) => ({ nombre, items }))
+    };
+  }
+  function itemMarcar(id, cuerpo) {
+    exigir({ comprado: cuerpo.comprado === void 0 ? null : reglas.booleano(cuerpo.comprado) });
+    if (cuerpo.comprado === void 0) throw invalido({ comprado: "es obligatorio" });
+    const item = bd.items.find((it) => it.id_item === id);
+    if (!item) throw noEncontrado("\xCDtem de la lista no encontrado.");
+    item.comprado = cuerpo.comprado;
+    return [200, { ...item, cantidad_total: decimal(item.cantidad_total) }];
+  }
+  function atender(metodo, ruta, consulta, cuerpo) {
+    const partes = ruta.replace(/^\/api\//, "").replace(/\/+$/, "").split("/");
+    const [recurso, idTexto, accion] = partes;
+    const soloCuerpo = () => cuerpo && typeof cuerpo === "object" && !Array.isArray(cuerpo) ? cuerpo : {};
+    const ok = (datos) => Array.isArray(datos) && typeof datos[0] === "number" ? datos : [200, datos];
+    if (recurso === "health" && metodo === "GET") return ok({ status: "ok", hora: (/* @__PURE__ */ new Date()).toISOString() });
+    if (recurso === "categorias") {
+      if (!idTexto && metodo === "GET") return ok(categoriasListar());
+      if (!idTexto && metodo === "POST") return ok(categoriasCrear(soloCuerpo()));
+      if (idTexto && !accion && metodo === "DELETE") return ok(categoriasEliminar(idDeRuta(idTexto)));
+    }
+    if (recurso === "ingredientes") {
+      if (!idTexto && metodo === "GET") return ok(ingredientesListar(consulta));
+      if (!idTexto && metodo === "POST") return ok(ingredientesCrear(soloCuerpo()));
+      if (idTexto && !accion && metodo === "PUT") {
+        const id = idDeRuta(idTexto);
+        return ok(ingredientesActualizar(id, soloCuerpo()));
+      }
+      if (idTexto && !accion && metodo === "DELETE") return ok(ingredientesEliminar(idDeRuta(idTexto)));
+    }
+    if (recurso === "recetas") {
+      if (!idTexto && metodo === "GET") return ok(recetasListar(consulta));
+      if (!idTexto && metodo === "POST") return ok(recetasCrear(soloCuerpo()));
+      if (idTexto && !accion && metodo === "GET") return ok(recetasObtener(idDeRuta(idTexto)));
+      if (idTexto && !accion && metodo === "PUT") {
+        const id = idDeRuta(idTexto);
+        return ok(recetasActualizar(id, soloCuerpo()));
+      }
+      if (idTexto && !accion && metodo === "DELETE") return ok(recetasEliminar(idDeRuta(idTexto)));
+    }
+    if (recurso === "planes") {
+      if (!idTexto && metodo === "POST") return ok(planesCrear(soloCuerpo()));
+      if (idTexto && accion === "lista-compra" && metodo === "GET") return ok(listaDeCompra(idDeRuta(idTexto)));
+    }
+    if (recurso === "lista-compra-items" && idTexto && !accion && metodo === "PATCH") {
+      const id = idDeRuta(idTexto);
+      return ok(itemMarcar(id, soloCuerpo()));
+    }
+    throw noEncontrado(`Ruta no encontrada: ${metodo} /api/${partes.join("/")}`);
+  }
+  var fetchReal = window.fetch.bind(window);
+  async function fetchDemo(entrada, opciones = {}) {
+    const url = new URL(entrada instanceof Request ? entrada.url : String(entrada), window.location.href);
+    if (url.origin !== window.location.origin || !url.pathname.startsWith("/api/")) return fetchReal(entrada, opciones);
+    const senal = opciones.signal;
+    const abortar = () => new DOMException("Aborted", "AbortError");
+    if (senal?.aborted) throw abortar();
+    await new Promise((resolver, rechazar) => {
+      const t = setTimeout(resolver, 120 + Math.random() * 120);
+      senal?.addEventListener("abort", () => {
+        clearTimeout(t);
+        rechazar(abortar());
+      }, { once: true });
+    });
+    const metodo = (opciones.method ?? "GET").toUpperCase();
+    const consulta = Object.fromEntries(url.searchParams);
+    let estado;
+    let datos;
+    try {
+      let cuerpo;
+      if (opciones.body !== void 0) {
+        try {
+          cuerpo = JSON.parse(opciones.body);
+        } catch {
+          throw new ErrorHttp(400, "El cuerpo de la petici\xF3n no es JSON v\xE1lido.");
+        }
+      }
+      [estado, datos] = atender(metodo, url.pathname, consulta, cuerpo);
+      if (metodo !== "GET") guardar();
+    } catch (error) {
+      if (!(error instanceof ErrorHttp)) throw error;
+      estado = error.estado;
+      datos = estado >= 500 ? { error: error.message } : { error: error.message, ...error.detalles ? { details: error.detalles } : {} };
+    }
+    if (estado === 204) return new Response(null, { status: 204 });
+    return new Response(JSON.stringify(datos), { status: estado, headers: { "Content-Type": "application/json; charset=utf-8" } });
+  }
+  window.fetch = fetchDemo;
+  document.getElementById("demo-reiniciar")?.addEventListener("click", () => {
+    try {
+      localStorage.removeItem(CLAVE);
+    } catch {
+    }
+    window.location.hash = "#plan";
+    window.location.reload();
+  });
+
+  // ../recetas-fullstack/docs/js/config.js
+  var CONFIG = Object.freeze({
+    USUARIO_ACTUAL_ID: 1,
+    TIEMPO_LIMITE_MS: 1e4,
+    // una petición que tarde más de 10 s se cancela
+    ESPERA_BUSQUEDA_MS: 300,
+    // pausa tras la última tecla antes de buscar
+    MAX_PLANES_RECIENTES: 8
+  });
+
+  // ../recetas-fullstack/docs/js/api.js
+  var ApiError = class extends Error {
+    /**
+     * @param {number} status   Código HTTP (0 = sin conexión o tiempo agotado).
+     * @param {string} message  Mensaje que se puede mostrar en pantalla.
+     * @param {Record<string, string> | null} details  Errores campo por campo (respuestas 400).
+     */
+    constructor(status, message, details = null) {
+      super(message);
+      this.name = "ApiError";
+      this.status = status;
+      this.details = details;
+    }
+  };
+  var MENSAJES_POR_ESTADO = {
+    400: "Los datos enviados no son v\xE1lidos.",
+    404: "No se encontr\xF3 lo que buscabas.",
+    409: "Ese registro ya existe.",
+    413: "Los datos enviados son demasiado grandes.",
+    429: "Hay demasiadas solicitudes seguidas. Espera un momento y vuelve a intentar."
+  };
+  var MENSAJE_ERROR_SERVIDOR = "El servidor tuvo un problema. Intenta de nuevo en unos minutos.";
+  function esCancelacion(error) {
+    return error?.name === "AbortError";
+  }
+  function idSeguro(id) {
+    const texto = String(id ?? "").trim();
+    if (!/^[1-9]\d{0,9}$/.test(texto) || Number(texto) > 2147483647) {
+      throw new ApiError(400, "Identificador inv\xE1lido.");
+    }
+    return texto;
+  }
+  function avisarConexion(estado) {
+    document.dispatchEvent(new CustomEvent("api:conexion", { detail: { estado } }));
+  }
+  async function leerCuerpo(respuesta) {
+    if (respuesta.status === 204) return null;
+    const tipo = respuesta.headers.get("Content-Type") ?? "";
+    if (!tipo.includes("application/json")) {
+      if (respuesta.ok) throw new ApiError(respuesta.status, "La respuesta del servidor no tiene el formato esperado.");
+      return null;
+    }
+    try {
+      return await respuesta.json();
+    } catch (error) {
+      if (esCancelacion(error)) throw error;
+      throw new ApiError(respuesta.status, "La respuesta del servidor lleg\xF3 incompleta.");
+    }
+  }
+  async function solicitar(metodo, ruta, { cuerpo, consulta, signal } = {}) {
+    const url = new URL(ruta, window.location.origin);
+    for (const [clave, valor] of Object.entries(consulta ?? {})) {
+      if (valor !== void 0 && valor !== null && valor !== "") url.searchParams.set(clave, String(valor));
+    }
+    if (url.origin !== window.location.origin || !url.pathname.startsWith("/api/")) {
+      throw new ApiError(0, "Destino de la solicitud no permitido.");
+    }
+    const controlador2 = new AbortController();
+    let tiempoAgotado = false;
+    const temporizador = setTimeout(() => {
+      tiempoAgotado = true;
+      controlador2.abort();
+    }, CONFIG.TIEMPO_LIMITE_MS);
+    const cancelarDesdeFuera = () => controlador2.abort();
+    if (signal?.aborted) controlador2.abort();
+    signal?.addEventListener("abort", cancelarDesdeFuera, { once: true });
+    const opciones = {
+      method: metodo,
+      headers: { Accept: "application/json" },
+      credentials: "same-origin",
+      // las cookies (cuando existan) jamás viajan a otro sitio
+      cache: "no-store",
+      redirect: "error",
+      // una redirección inesperada se trata como error
+      signal: controlador2.signal
+    };
+    if (cuerpo !== void 0) {
+      opciones.headers["Content-Type"] = "application/json";
+      opciones.body = JSON.stringify(cuerpo);
+    }
+    try {
+      const respuesta = await fetch(url, opciones);
+      avisarConexion(respuesta.status >= 500 ? "problema" : "ok");
+      const datos = await leerCuerpo(respuesta);
+      if (!respuesta.ok) {
+        let mensaje;
+        if (respuesta.status >= 500) mensaje = MENSAJE_ERROR_SERVIDOR;
+        else if (typeof datos?.error === "string") mensaje = datos.error;
+        else mensaje = MENSAJES_POR_ESTADO[respuesta.status] ?? `Error inesperado (${respuesta.status}).`;
+        const detalles = datos?.details && typeof datos.details === "object" && !Array.isArray(datos.details) ? datos.details : null;
+        throw new ApiError(respuesta.status, mensaje, detalles);
+      }
+      return datos;
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (signal?.aborted && !tiempoAgotado) throw error;
+      avisarConexion("sin-conexion");
+      if (tiempoAgotado) throw new ApiError(0, "El servidor tard\xF3 demasiado en responder. Vuelve a intentar.");
+      throw new ApiError(0, "No hay conexi\xF3n con el servidor. Verifica que la API est\xE9 corriendo y vuelve a intentar.");
+    } finally {
+      clearTimeout(temporizador);
+      signal?.removeEventListener("abort", cancelarDesdeFuera);
+    }
+  }
+  var api = {
+    salud: async (opciones) => solicitar("GET", "/api/health", opciones),
+    categorias: {
+      listar: async () => solicitar("GET", "/api/categorias"),
+      crear: async (datos) => solicitar("POST", "/api/categorias", { cuerpo: datos }),
+      eliminar: async (id) => solicitar("DELETE", `/api/categorias/${idSeguro(id)}`)
+    },
+    ingredientes: {
+      listar: async () => solicitar("GET", "/api/ingredientes"),
+      crear: async (datos) => solicitar("POST", "/api/ingredientes", { cuerpo: datos }),
+      actualizar: async (id, datos) => solicitar("PUT", `/api/ingredientes/${idSeguro(id)}`, { cuerpo: datos }),
+      eliminar: async (id) => solicitar("DELETE", `/api/ingredientes/${idSeguro(id)}`)
+    },
+    recetas: {
+      listar: async (filtros = {}, opciones = {}) => solicitar("GET", "/api/recetas", { ...opciones, consulta: { q: filtros.q, categoria: filtros.categoria } }),
+      obtener: async (id, opciones) => solicitar("GET", `/api/recetas/${idSeguro(id)}`, opciones),
+      crear: async (datos) => solicitar("POST", "/api/recetas", { cuerpo: datos }),
+      actualizar: async (id, datos) => solicitar("PUT", `/api/recetas/${idSeguro(id)}`, { cuerpo: datos }),
+      eliminar: async (id) => solicitar("DELETE", `/api/recetas/${idSeguro(id)}`)
+    },
+    planes: {
+      crear: async (datos) => solicitar("POST", "/api/planes", { cuerpo: datos }),
+      listaDeCompra: async (idPlan, opciones) => solicitar("GET", `/api/planes/${idSeguro(idPlan)}/lista-compra`, opciones)
+    },
+    itemsLista: {
+      marcarComprado: async (idItem, comprado) => solicitar("PATCH", `/api/lista-compra-items/${idSeguro(idItem)}`, { cuerpo: { comprado: comprado === true } })
+    }
+  };
+
+  // ../recetas-fullstack/docs/js/dom.js
+  var ATRIBUTOS_PERMITIDOS = /* @__PURE__ */ new Set([
+    "id",
+    "class",
+    "type",
+    "name",
+    "value",
+    "for",
+    "role",
+    "title",
+    "lang",
+    "hidden",
+    "disabled",
+    "checked",
+    "selected",
+    "required",
+    "readonly",
+    "min",
+    "max",
+    "step",
+    "maxlength",
+    "placeholder",
+    "autocomplete",
+    "inputmode",
+    "spellcheck",
+    "tabindex",
+    "list",
+    "label",
+    "scope",
+    "rows",
+    "datetime",
+    "href",
+    "aria-label",
+    "aria-labelledby",
+    "aria-describedby",
+    "aria-live",
+    "aria-busy",
+    "aria-current",
+    "aria-invalid",
+    "aria-hidden",
+    "aria-disabled"
+  ]);
+  var ENLACE_INTERNO = /^#[a-z0-9\-/]*$/i;
+  function el(etiqueta, propiedades = {}, ...hijos) {
+    const nodo = document.createElement(etiqueta);
+    for (const [clave, valor] of Object.entries(propiedades)) {
+      if (valor === void 0 || valor === null || valor === false) continue;
+      if (clave === "texto") {
+        nodo.textContent = String(valor);
+      } else if (clave === "datos") {
+        for (const [k, v] of Object.entries(valor)) nodo.dataset[k] = String(v);
+      } else if (clave === "on") {
+        for (const [evento, manejador] of Object.entries(valor)) {
+          if (typeof manejador !== "function") throw new TypeError(`El manejador de "${evento}" debe ser una funci\xF3n.`);
+          nodo.addEventListener(evento, manejador);
+        }
+      } else {
+        if (!ATRIBUTOS_PERMITIDOS.has(clave)) throw new Error(`Atributo no permitido: ${clave}`);
+        if (clave === "href" && !ENLACE_INTERNO.test(String(valor))) throw new Error("Solo se permiten enlaces internos.");
+        nodo.setAttribute(clave, valor === true ? "" : String(valor));
+      }
+    }
+    agregarHijos(nodo, hijos);
+    return nodo;
+  }
+  function agregarHijos(nodo, hijos) {
+    for (const hijo of hijos.flat(Infinity)) {
+      if (hijo === null || hijo === void 0 || hijo === false) continue;
+      nodo.append(hijo instanceof Node ? hijo : document.createTextNode(String(hijo)));
+    }
+  }
+  function reemplazar(nodo, ...hijos) {
+    nodo.replaceChildren();
+    agregarHijos(nodo, hijos);
+  }
+  function soloLector(texto) {
+    return el("span", { class: "sr-only", texto });
+  }
+  function botonFila(texto, nombreRegistro, accion, { peligro = false } = {}) {
+    return el(
+      "button",
+      { type: "button", class: `boton-texto${peligro ? " peligro" : ""}`, on: { click: accion } },
+      texto,
+      soloLector(` ${nombreRegistro}`)
+    );
+  }
+  var formatoNumero = new Intl.NumberFormat("es-PR", { maximumFractionDigits: 2 });
+  function numero(valor) {
+    const n = Number(valor);
+    return Number.isFinite(n) ? formatoNumero.format(n) : "\u2014";
+  }
+  function plural(cantidad, singular, pluralTexto = `${singular}s`) {
+    return `${numero(cantidad)} ${cantidad === 1 ? singular : pluralTexto}`;
+  }
+  function hayValor(valor) {
+    return valor !== null && valor !== void 0 && valor !== "";
+  }
+  var DIAS_API = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
+  var DIAS_TEXTO = ["Domingo", "Lunes", "Martes", "Mi\xE9rcoles", "Jueves", "Viernes", "S\xE1bado"];
+  var MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+  var MESES_CORTOS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  function fechaLocal(texto) {
+    const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(texto ?? ""));
+    if (!partes) return null;
+    const [anio, mes, dia] = partes.slice(1).map(Number);
+    const fecha = new Date(anio, mes - 1, dia);
+    const existe = fecha.getFullYear() === anio && fecha.getMonth() === mes - 1 && fecha.getDate() === dia;
+    return existe ? fecha : null;
+  }
+  function textoISO(fecha) {
+    const dos = (n) => String(n).padStart(2, "0");
+    return `${fecha.getFullYear()}-${dos(fecha.getMonth() + 1)}-${dos(fecha.getDate())}`;
+  }
+  function hoy() {
+    const ahora = /* @__PURE__ */ new Date();
+    return new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+  }
+  function sumarDias(fecha, dias) {
+    return new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate() + dias);
+  }
+  function diasEntre(desde, hasta) {
+    return Math.round((hasta - desde) / 864e5);
+  }
+  var nombreDia = (fecha) => DIAS_TEXTO[fecha.getDay()];
+  var fechaCorta = (fecha) => `${fecha.getDate()} ${MESES_CORTOS[fecha.getMonth()]}`;
+  var fechaLarga = (fecha) => `${fecha.getDate()} de ${MESES[fecha.getMonth()]}`;
+  function rangoTexto(inicioISO, finISO) {
+    const a = fechaLocal(inicioISO);
+    const b = fechaLocal(finISO);
+    if (!a || !b) return "";
+    if (a.getFullYear() !== b.getFullYear()) {
+      return `${fechaLarga(a)} de ${a.getFullYear()} al ${fechaLarga(b)} de ${b.getFullYear()}`;
+    }
+    if (a.getMonth() !== b.getMonth()) return `${fechaLarga(a)} al ${fechaLarga(b)} de ${b.getFullYear()}`;
+    if (a.getDate() === b.getDate()) return `${fechaLarga(a)} de ${a.getFullYear()}`;
+    return `${a.getDate()} al ${fechaLarga(b)} de ${b.getFullYear()}`;
+  }
+
+  // ../recetas-fullstack/docs/js/ui.js
+  var zonaAvisos = document.getElementById("avisos");
+  var MAX_AVISOS = 3;
+  function avisar(mensaje, tipo = "exito") {
+    const aviso = el(
+      "div",
+      { class: `aviso aviso-${tipo}` },
+      el("p", { class: "aviso-texto", texto: mensaje }),
+      el("button", {
+        type: "button",
+        class: "aviso-cerrar",
+        "aria-label": "Cerrar aviso",
+        texto: "Cerrar",
+        on: { click: () => aviso.remove() }
+      })
+    );
+    zonaAvisos.append(aviso);
+    while (zonaAvisos.children.length > MAX_AVISOS) zonaAvisos.firstElementChild.remove();
+    if (tipo !== "error") setTimeout(() => aviso.remove(), 6e3);
+  }
+  var dialogoConfirmar = document.getElementById("dialogo-confirmar");
+  var confirmarTitulo = document.getElementById("confirmar-titulo");
+  var confirmarMensaje = document.getElementById("confirmar-mensaje");
+  var confirmarSi = document.getElementById("confirmar-si");
+  var confirmarNo = document.getElementById("confirmar-no");
+  function confirmar({ titulo, mensaje, textoSi = "Eliminar", textoNo = "Cancelar", peligro = true }) {
+    if (dialogoConfirmar.open) return Promise.resolve(false);
+    confirmarTitulo.textContent = titulo;
+    confirmarMensaje.textContent = mensaje;
+    confirmarSi.textContent = textoSi;
+    confirmarNo.textContent = textoNo;
+    confirmarSi.classList.toggle("boton-peligro", peligro);
+    confirmarSi.classList.toggle("boton-primario", !peligro);
+    dialogoConfirmar.returnValue = "";
+    dialogoConfirmar.showModal();
+    confirmarNo.focus();
+    return new Promise((resolver) => {
+      dialogoConfirmar.addEventListener("close", () => resolver(dialogoConfirmar.returnValue === "si"), { once: true });
+    });
+  }
+  async function mientrasEnvia(formulario4, boton, textoEnviando, tarea) {
+    if (formulario4.dataset.enviando === "si") return void 0;
+    formulario4.dataset.enviando = "si";
+    formulario4.setAttribute("aria-busy", "true");
+    const textoOriginal = boton.textContent;
+    boton.setAttribute("aria-disabled", "true");
+    boton.textContent = textoEnviando;
+    try {
+      return await tarea();
+    } finally {
+      delete formulario4.dataset.enviando;
+      formulario4.removeAttribute("aria-busy");
+      boton.removeAttribute("aria-disabled");
+      if (boton.textContent === textoEnviando) boton.textContent = textoOriginal;
+    }
+  }
+  var indicador = document.getElementById("estado-api");
+  var indicadorTexto = document.getElementById("estado-api-texto");
+  var botonReintentar = document.getElementById("estado-api-reintentar");
+  var TEXTOS_ESTADO = {
+    revisando: "Conectando\u2026",
+    ok: "Conectado a la API",
+    "sin-conexion": "Sin conexi\xF3n con la API",
+    problema: "La API tiene problemas"
+  };
+  function pintarEstado(estado) {
+    indicador.dataset.estado = estado;
+    indicadorTexto.textContent = TEXTOS_ESTADO[estado] ?? TEXTOS_ESTADO.problema;
+    botonReintentar.hidden = estado === "ok" || estado === "revisando";
+  }
+  function iniciarIndicadorConexion(comprobar) {
+    document.addEventListener("api:conexion", (evento) => pintarEstado(evento.detail.estado));
+    botonReintentar.addEventListener("click", () => {
+      pintarEstado("revisando");
+      comprobar();
+    });
+    pintarEstado("revisando");
+    comprobar();
+  }
+
+  // ../recetas-fullstack/docs/js/vistas/plan.js
+  var plan_exports = {};
+  __export(plan_exports, {
+    iniciar: () => iniciar,
+    mostrar: () => mostrar
+  });
+
+  // ../recetas-fullstack/docs/js/validacion.js
+  var LIMITES = Object.freeze({
+    nombreReceta: 150,
+    descripcion: 2e3,
+    nombreIngrediente: 100,
+    nombreCategoria: 60,
+    unidad: 20,
+    // VARCHAR(20) en receta_ingredientes
+    busqueda: 100,
+    tiempo: { min: 1, max: 1440, unidad: "minutos" },
+    // hasta 24 horas
+    porciones: { min: 1, max: 100 },
+    calorias: { min: 0, max: 2e4, unidad: "kcal" },
+    cantidadMax: 999999.99,
+    // DECIMAL(8,2)
+    ingredientesPorReceta: 40,
+    diasPorPlan: 7
+  });
+  var INVISIBLES = /[\u{0}-\u{8}\u{B}\u{C}\u{E}-\u{1F}\u{7F}-\u{9F}\u{AD}\u{200B}-\u{200F}\u{2028}-\u{202E}\u{2060}-\u{206F}\u{FEFF}]/gu;
+  var PATRON_NOMBRE = /^[\p{L}\p{M}\p{N} .,;:'’()\-–\/&+%°#!¡?¿]+$/u;
+  var SIGNOS_NOMBRE = ". , ; : ' ( ) - / & + % \xB0 # ! \xA1 ? \xBF";
+  var PATRON_UNIDAD = /^[\p{L}\p{M}\p{N} .()\/\-]+$/u;
+  function limpiarTexto(valor, { multilinea = false } = {}) {
+    let texto = String(valor ?? "").normalize("NFC").replace(INVISIBLES, "");
+    texto = multilinea ? texto.replace(/\r\n?/g, "\n").replace(/[^\S\n]+/g, " ").replace(/\n{3,}/g, "\n\n") : texto.replace(/\s+/g, " ");
+    return texto.trim();
+  }
+  function claveComparacion(texto) {
+    return limpiarTexto(texto).normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es");
+  }
+  function limpiarBusqueda(texto) {
+    return limpiarTexto(texto).slice(0, LIMITES.busqueda);
+  }
+  function validarNombre(crudo, { max, vacio }) {
+    const valor = limpiarTexto(crudo);
+    if (!valor) return { valor: null, error: vacio };
+    if (valor.length > max) return { valor, error: `Usa ${numero(max)} caracteres o menos (ahora hay ${numero(valor.length)}).` };
+    if (!PATRON_NOMBRE.test(valor)) return { valor, error: `Usa solo letras, n\xFAmeros, espacios y estos signos: ${SIGNOS_NOMBRE}` };
+    return { valor, error: null };
+  }
+  function validarDescripcion(crudo) {
+    const valor = limpiarTexto(crudo, { multilinea: true });
+    if (!valor) return { valor: null, error: null };
+    if (valor.length > LIMITES.descripcion) {
+      return { valor, error: `Usa ${numero(LIMITES.descripcion)} caracteres o menos (ahora hay ${numero(valor.length)}).` };
+    }
+    return { valor, error: null };
+  }
+  function validarUnidad(crudo) {
+    const valor = limpiarTexto(crudo);
+    if (!valor) return { valor: null, error: "Escribe la unidad (por ejemplo: taza, g o unidad)." };
+    if (valor.length > LIMITES.unidad) return { valor, error: `Usa ${LIMITES.unidad} caracteres o menos.` };
+    if (!PATRON_UNIDAD.test(valor)) return { valor, error: "Usa solo letras, n\xFAmeros, espacios y . ( ) / -" };
+    return { valor, error: null };
+  }
+  function validarEntero(crudo, { min, max, unidad = "", requerido = false, vacio = "Escribe un n\xFAmero." }) {
+    const texto = limpiarTexto(crudo);
+    if (!texto) return { valor: null, error: requerido ? vacio : null };
+    if (/[.,]/.test(texto)) return { valor: null, error: "Escribe un n\xFAmero entero, sin puntos ni comas." };
+    if (!/^\d+$/.test(texto)) return { valor: null, error: "Escribe solo n\xFAmeros, sin letras ni s\xEDmbolos." };
+    const n = Number(texto);
+    if (n < min || n > max) {
+      return { valor: null, error: `Escribe un n\xFAmero entre ${numero(min)} y ${numero(max)}${unidad ? ` ${unidad}` : ""}.` };
+    }
+    return { valor: n, error: null };
+  }
+  function validarCantidad(crudo) {
+    const texto = limpiarTexto(crudo);
+    if (!texto) return { valor: null, error: "Escribe la cantidad." };
+    let n;
+    const fraccion = /^(?:(\d{1,6}) )?(\d{1,3})\/(\d{1,3})$/.exec(texto);
+    if (fraccion) {
+      const [, entero = "0", arriba, abajo] = fraccion;
+      if (Number(abajo) === 0) return { valor: null, error: "Una fracci\xF3n no puede tener 0 abajo." };
+      n = Math.round((Number(entero) + Number(arriba) / Number(abajo)) * 100) / 100;
+    } else if (/^\d+,\d+$/.test(texto)) {
+      return { valor: null, error: "Usa punto para los decimales (por ejemplo, 1.5)." };
+    } else if (/^\d*\.\d{3,}$/.test(texto)) {
+      return { valor: null, error: "Usa como m\xE1ximo 2 decimales." };
+    } else if (/^(\d+(\.\d{1,2})?|\.\d{1,2})$/.test(texto)) {
+      n = Number(texto);
+    } else {
+      return { valor: null, error: "Escribe un n\xFAmero (1.5) o una fracci\xF3n (1/2)." };
+    }
+    if (!(n > 0)) return { valor: null, error: "La cantidad debe ser mayor que 0." };
+    if (n > LIMITES.cantidadMax) return { valor: null, error: `La cantidad m\xE1xima es ${numero(LIMITES.cantidadMax)}.` };
+    return { valor: n, error: null };
+  }
+  function validarFecha(crudo, { vacio = "Elige una fecha." } = {}) {
+    const texto = limpiarTexto(crudo);
+    if (!texto) return { valor: null, fecha: null, error: vacio };
+    const fecha = fechaLocal(texto);
+    if (!fecha) return { valor: null, fecha: null, error: "Esa fecha no existe. Revisa el d\xEDa, el mes y el a\xF1o." };
+    if (fecha.getFullYear() < 2e3 || fecha.getFullYear() > 2100) {
+      return { valor: null, fecha: null, error: "Elige una fecha entre los a\xF1os 2000 y 2100." };
+    }
+    return { valor: texto, fecha, error: null };
+  }
+  function validarIdPlan(crudo) {
+    const texto = limpiarTexto(crudo).replace(/^#/, "");
+    if (!texto) return { valor: null, error: "Escribe el n\xFAmero del plan." };
+    if (!/^\d+$/.test(texto)) return { valor: null, error: "El n\xFAmero del plan lleva solo d\xEDgitos (por ejemplo, 3)." };
+    if (!/^[1-9]\d{0,8}$/.test(texto)) return { valor: null, error: "Ese n\xFAmero de plan no es v\xE1lido." };
+    return { valor: Number(texto), error: null };
+  }
+
+  // ../recetas-fullstack/docs/js/formularios.js
+  function nodoDeError(campo) {
+    const id = `${campo.id}-error`;
+    let nodo = document.getElementById(id);
+    if (!nodo) {
+      nodo = el("p", { id, class: "campo-error" });
+      (campo.closest(".campo") ?? campo.parentElement).append(nodo);
+    }
+    enlazarDescripcion(campo, id);
+    return nodo;
+  }
+  function enlazarDescripcion(campo, id) {
+    const ids = (campo.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+    if (!ids.includes(id)) campo.setAttribute("aria-describedby", [...ids, id].join(" "));
+  }
+  function marcarError(campo, mensaje) {
+    const nodo = nodoDeError(campo);
+    nodo.textContent = mensaje ?? "";
+    const esGrupo = campo.tagName === "FIELDSET";
+    if (mensaje) {
+      if (!esGrupo) campo.setAttribute("aria-invalid", "true");
+      campo.classList.add("con-error");
+    } else {
+      campo.removeAttribute("aria-invalid");
+      campo.classList.remove("con-error");
+    }
+    return !mensaje;
+  }
+  function limpiarErrores(formulario4) {
+    for (const campo of formulario4.querySelectorAll(".con-error")) marcarError(campo, "");
+    ocultarResumen(formulario4);
+  }
+  function validarEnVivo(campo, validar) {
+    const ejecutar = () => marcarError(campo, validar().error);
+    campo.addEventListener("blur", (evento) => {
+      if (campo.value === "" && !campo.classList.contains("con-error")) return;
+      if (evento.relatedTarget instanceof HTMLButtonElement) {
+        window.addEventListener("pointerup", () => setTimeout(ejecutar), { once: true });
+        return;
+      }
+      ejecutar();
+    });
+    campo.addEventListener("input", () => {
+      if (campo.classList.contains("con-error")) ejecutar();
+    });
+    if (campo.tagName === "SELECT") campo.addEventListener("change", ejecutar);
+  }
+  function etiquetaDe(campo) {
+    const fuente = campo.tagName === "FIELDSET" ? campo.querySelector("legend") : campo.labels?.[0];
+    if (!fuente) return "";
+    const copia = fuente.cloneNode(true);
+    for (const extra of copia.querySelectorAll(".opcional")) extra.remove();
+    return limpiarTexto(copia.textContent);
+  }
+  function enfocar(campo) {
+    const destino = campo.tagName === "FIELDSET" ? campo.querySelector("select, input, textarea, button") ?? campo : campo;
+    destino.focus();
+  }
+  function ocultarResumen(formulario4) {
+    const caja = formulario4.querySelector(".resumen-errores");
+    if (caja) {
+      caja.hidden = true;
+      caja.replaceChildren();
+    }
+  }
+  function informarErrores(formulario4, errores) {
+    for (const { campo, mensaje } of errores) if (campo) marcarError(campo, mensaje);
+    const caja = formulario4.querySelector(".resumen-errores");
+    const hayErrorGeneral = errores.some((e) => !e.campo);
+    if (caja && (errores.length > 1 || hayErrorGeneral)) {
+      reemplazar(
+        caja,
+        el("p", {
+          class: "resumen-titulo",
+          texto: hayErrorGeneral && errores.length === 1 ? "No se pudo completar la acci\xF3n:" : `Corrige ${errores.length === 1 ? "este dato" : `estos ${errores.length} datos`} para continuar:`
+        }),
+        el(
+          "ul",
+          {},
+          errores.map(({ campo, mensaje }) => {
+            if (!campo) return el("li", { texto: mensaje });
+            const etiqueta = etiquetaDe(campo);
+            return el(
+              "li",
+              {},
+              el("button", {
+                type: "button",
+                class: "enlace-error",
+                texto: etiqueta ? `${etiqueta}: ${mensaje}` : mensaje,
+                on: { click: () => enfocar(campo) }
+              })
+            );
+          })
+        )
+      );
+      caja.hidden = false;
+    } else {
+      ocultarResumen(formulario4);
+    }
+    const primero = errores.find((e) => e.campo)?.campo;
+    if (primero) enfocar(primero);
+  }
+  var comoOracion = (texto) => {
+    const t = String(texto).trim();
+    if (!t) return t;
+    return t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
+  };
+  function mostrarErroresDelServidor(formulario4, error, mapa) {
+    if (!(error instanceof ApiError) || error.status !== 400 || !error.details) return false;
+    const errores = Object.entries(error.details).map(([campoApi, detalle]) => {
+      const campo = mapa[campoApi] ?? null;
+      const mensaje = comoOracion(detalle);
+      return { campo, mensaje: campo ? mensaje : `${campoApi}: ${mensaje}` };
+    });
+    informarErrores(formulario4, errores);
+    return true;
+  }
+  function contadorDeCaracteres(campo, salida, max, { multilinea = false } = {}) {
+    const formato = new Intl.NumberFormat("es-PR");
+    const actualizar = () => {
+      const restantes = max - limpiarTexto(campo.value, { multilinea }).length;
+      salida.textContent = restantes >= 0 ? `Quedan ${formato.format(restantes)} ${restantes === 1 ? "car\xE1cter" : "caracteres"}` : `Te pasaste por ${formato.format(-restantes)} ${restantes === -1 ? "car\xE1cter" : "caracteres"}`;
+      salida.classList.toggle("contador-excedido", restantes < 0);
+    };
+    campo.addEventListener("input", actualizar);
+    actualizar();
+    return actualizar;
+  }
+
+  // ../recetas-fullstack/docs/js/datos.js
+  var cache = /* @__PURE__ */ new Map();
+  var enCurso = /* @__PURE__ */ new Map();
+  function obtener(clave, cargar3, { forzar = false } = {}) {
+    if (!forzar && cache.has(clave)) return Promise.resolve(cache.get(clave));
+    if (!forzar && enCurso.has(clave)) return enCurso.get(clave);
+    const promesa = cargar3().then((datos) => {
+      const lista = Array.isArray(datos) ? datos : [];
+      cache.set(clave, lista);
+      return lista;
+    }).finally(() => {
+      if (enCurso.get(clave) === promesa) enCurso.delete(clave);
+    });
+    enCurso.set(clave, promesa);
+    return promesa;
+  }
+  var obtenerRecetas = (opciones) => obtener("recetas", () => api.recetas.listar(), opciones);
+  var obtenerIngredientes = (opciones) => obtener("ingredientes", () => api.ingredientes.listar(), opciones);
+  var obtenerCategorias = (opciones) => obtener("categorias", () => api.categorias.listar(), opciones);
+  function invalidar(...claves) {
+    for (const clave of claves) cache.delete(clave);
+  }
+
+  // ../recetas-fullstack/docs/js/almacen.js
+  var CLAVE2 = "planificador-recetas:planes-recientes:v1";
+  function esPlanValido(plan) {
+    return plan !== null && typeof plan === "object" && Number.isSafeInteger(plan.id) && plan.id > 0 && plan.id <= 2147483647 && fechaLocal(plan.inicio) !== null && fechaLocal(plan.fin) !== null;
+  }
+  function leerPlanesRecientes() {
+    try {
+      const crudo = window.localStorage.getItem(CLAVE2);
+      if (!crudo || crudo.length > 4e3) return [];
+      const datos = JSON.parse(crudo);
+      if (!Array.isArray(datos)) return [];
+      return datos.filter(esPlanValido).slice(0, CONFIG.MAX_PLANES_RECIENTES);
+    } catch {
+      return [];
+    }
+  }
+  function guardarPlanReciente({ id, inicio, fin }) {
+    const nuevo = { id, inicio, fin };
+    if (!esPlanValido(nuevo)) return;
+    const lista = [nuevo, ...leerPlanesRecientes().filter((p) => p.id !== id)].slice(0, CONFIG.MAX_PLANES_RECIENTES);
+    try {
+      window.localStorage.setItem(CLAVE2, JSON.stringify(lista.map((p) => ({ id: p.id, inicio: p.inicio, fin: p.fin }))));
+    } catch {
+    }
+  }
+  function buscarPlanReciente(id) {
+    return leerPlanesRecientes().find((p) => p.id === Number(id)) ?? null;
+  }
+  function olvidarPlanesRecientes() {
+    try {
+      window.localStorage.removeItem(CLAVE2);
+    } catch {
+    }
+  }
+
+  // ../recetas-fullstack/docs/js/vistas/plan.js
+  var formulario = document.getElementById("form-plan");
+  var campoInicio = document.getElementById("plan-inicio");
+  var campoFin = document.getElementById("plan-fin");
+  var textoRango = document.getElementById("plan-rango");
+  var grupoMenu = document.getElementById("plan-menu");
+  var listaDias = document.getElementById("plan-dias");
+  var botonCrear = document.getElementById("plan-crear");
+  var botonVaciar = document.getElementById("plan-vaciar");
+  var recetas = [];
+  var eleccion = /* @__PURE__ */ new Map();
+  function iniciar() {
+    const primerDia = hoy();
+    campoInicio.value = textoISO(primerDia);
+    campoFin.value = textoISO(sumarDias(primerDia, LIMITES.diasPorPlan - 1));
+    campoInicio.addEventListener("change", () => {
+      const inicio = validarCampoFecha(campoInicio);
+      if (!inicio.error) campoFin.value = textoISO(sumarDias(inicio.fecha, LIMITES.diasPorPlan - 1));
+      revisarFechas({ mostrarErrores: true });
+      pintarDias();
+    });
+    campoFin.addEventListener("change", () => {
+      revisarFechas({ mostrarErrores: true });
+      pintarDias();
+    });
+    botonVaciar.addEventListener("click", () => {
+      eleccion.clear();
+      marcarError(grupoMenu, "");
+      pintarDias();
+      listaDias.querySelector("select")?.focus();
+    });
+    formulario.addEventListener("submit", crearPlan);
+  }
+  async function mostrar() {
+    reemplazar(listaDias, el("li", { class: "cargando", texto: "Cargando recetas\u2026" }));
+    try {
+      recetas = await obtenerRecetas({ forzar: true });
+    } catch (error) {
+      reemplazar(
+        listaDias,
+        el(
+          "li",
+          { class: "estado-error" },
+          el("p", { texto: error.message }),
+          el("button", { type: "button", class: "boton", texto: "Reintentar", on: { click: mostrar } })
+        )
+      );
+      return;
+    }
+    for (const [dia, id] of eleccion) {
+      if (!recetas.some((r) => String(r.id_receta) === id)) eleccion.delete(dia);
+    }
+    revisarFechas({ mostrarErrores: false });
+    pintarDias();
+  }
+  function validarCampoFecha(campo) {
+    if (campo.validity?.badInput) return { valor: null, fecha: null, error: "Completa la fecha: d\xEDa, mes y a\xF1o." };
+    return validarFecha(campo.value);
+  }
+  function revisarFechas({ mostrarErrores }) {
+    const inicio = validarCampoFecha(campoInicio);
+    const fin = validarCampoFecha(campoFin);
+    let errorFin = fin.error;
+    let dias = 0;
+    if (!inicio.error && !fin.error) {
+      dias = diasEntre(inicio.fecha, fin.fecha) + 1;
+      if (dias < 1) {
+        errorFin = "La fecha final no puede ser antes de la inicial.";
+      } else if (dias > LIMITES.diasPorPlan) {
+        const tope = fechaLarga(sumarDias(inicio.fecha, LIMITES.diasPorPlan - 1));
+        errorFin = `Un plan cubre 7 d\xEDas como m\xE1ximo. Elige una fecha final hasta el ${tope}.`;
+      }
+    }
+    if (mostrarErrores) {
+      marcarError(campoInicio, inicio.error);
+      marcarError(campoFin, errorFin);
+    }
+    if (inicio.error || errorFin) {
+      textoRango.textContent = "";
+    } else {
+      textoRango.textContent = dias === 1 ? `1 d\xEDa: ${rangoTexto(inicio.valor, fin.valor)}.` : `${dias} d\xEDas: del ${rangoTexto(inicio.valor, fin.valor)}.`;
+    }
+    return { inicio, fin, errorInicio: inicio.error, errorFin };
+  }
+  function diasDelRango() {
+    const inicio = validarCampoFecha(campoInicio);
+    const fin = validarCampoFecha(campoFin);
+    if (inicio.error || fin.error || fin.fecha < inicio.fecha) return [];
+    const dias = [];
+    for (let f = inicio.fecha; f <= fin.fecha && dias.length < LIMITES.diasPorPlan; f = sumarDias(f, 1)) dias.push(f);
+    return dias;
+  }
+  function pintarDias() {
+    if (!recetas.length) {
+      reemplazar(
+        listaDias,
+        el(
+          "li",
+          { class: "vacio" },
+          "Todav\xEDa no hay recetas. ",
+          el("a", { href: "#recetas", texto: "Crea la primera receta" }),
+          " y vuelve aqu\xED para armar tu plan."
+        )
+      );
+      return;
+    }
+    const dias = diasDelRango();
+    if (!dias.length) {
+      reemplazar(listaDias, el("li", { class: "vacio", texto: "Elige fechas v\xE1lidas para ver los d\xEDas del plan." }));
+      return;
+    }
+    const hoyISO = textoISO(hoy());
+    reemplazar(listaDias, dias.map((fecha) => filaDia(fecha, textoISO(fecha) === hoyISO)));
+  }
+  function detalleReceta(id) {
+    const receta = recetas.find((r) => String(r.id_receta) === id);
+    if (!receta) return "";
+    const partes = [];
+    if (hayValor(receta.tiempo_preparacion)) partes.push(`${numero(receta.tiempo_preparacion)} min`);
+    if (hayValor(receta.porciones)) partes.push(plural(receta.porciones, "porci\xF3n", "porciones"));
+    if (hayValor(receta.calorias_estimadas)) partes.push(`${numero(receta.calorias_estimadas)} kcal`);
+    return partes.join(", ");
+  }
+  function filaDia(fecha, esHoy) {
+    const dia = DIAS_API[fecha.getDay()];
+    const id = `plan-dia-${dia}`;
+    const elegida = eleccion.get(dia) ?? "";
+    const detalle = el("p", { id: `${id}-detalle`, class: "dia-detalle", texto: detalleReceta(elegida) });
+    const selector = el(
+      "select",
+      { id, name: dia, "aria-describedby": `${id}-detalle` },
+      el("option", { value: "", texto: "Sin receta" }),
+      recetas.map((r) => el("option", { value: r.id_receta, texto: r.nombre, selected: String(r.id_receta) === elegida }))
+    );
+    const fila = el(
+      "li",
+      { class: `dia${esHoy ? " hoy" : ""}${elegida ? " con-receta" : ""}` },
+      el(
+        "label",
+        { for: id, class: "dia-nombre" },
+        el("span", { class: "dia-semana", texto: nombreDia(fecha) }),
+        el("span", { class: "dia-fecha" }, fechaCorta(fecha), esHoy ? el("span", { class: "etiqueta-hoy", texto: "hoy" }) : null)
+      ),
+      selector,
+      detalle
+    );
+    selector.addEventListener("change", () => {
+      if (selector.value) eleccion.set(dia, selector.value);
+      else eleccion.delete(dia);
+      detalle.textContent = detalleReceta(selector.value);
+      fila.classList.toggle("con-receta", Boolean(selector.value));
+      marcarError(selector, "");
+      if (eleccion.size) marcarError(grupoMenu, "");
+    });
+    return fila;
+  }
+  async function crearPlan(evento) {
+    evento.preventDefault();
+    const { inicio, fin, errorInicio, errorFin } = revisarFechas({ mostrarErrores: true });
+    const errores = [];
+    if (errorInicio) errores.push({ campo: campoInicio, mensaje: errorInicio });
+    if (errorFin) errores.push({ campo: campoFin, mensaje: errorFin });
+    const dias = [];
+    if (!errorInicio && !errorFin) {
+      for (const fecha of diasDelRango()) {
+        const dia = DIAS_API[fecha.getDay()];
+        const id = eleccion.get(dia);
+        if (!id) continue;
+        if (!/^[1-9]\d*$/.test(id) || !recetas.some((r) => String(r.id_receta) === id)) {
+          errores.push({
+            campo: document.getElementById(`plan-dia-${dia}`),
+            mensaje: `La receta del ${nombreDia(fecha).toLowerCase()} ya no est\xE1 disponible. Elige otra.`
+          });
+          continue;
+        }
+        dias.push({ dia_semana: dia, id_receta: Number(id) });
+      }
+      if (!dias.length && !errores.length) {
+        errores.push({ campo: grupoMenu, mensaje: "Elige una receta para al menos un d\xEDa." });
+      }
+    }
+    if (errores.length) {
+      informarErrores(formulario, errores);
+      return;
+    }
+    ocultarResumen(formulario);
+    marcarError(grupoMenu, "");
+    const datos = { id_usuario: CONFIG.USUARIO_ACTUAL_ID, fecha_inicio: inicio.valor, fecha_fin: fin.valor, dias };
+    await mientrasEnvia(formulario, botonCrear, "Creando plan\u2026", async () => {
+      try {
+        const plan = await api.planes.crear(datos);
+        const idPlan = Number(plan?.id_plan);
+        if (!Number.isSafeInteger(idPlan) || idPlan <= 0) throw new ApiError(500, "El servidor no devolvi\xF3 el n\xFAmero del plan.");
+        guardarPlanReciente({ id: idPlan, inicio: datos.fecha_inicio, fin: datos.fecha_fin });
+        avisar(`Plan ${idPlan} creado con ${plural(dias.length, "receta")}. Aqu\xED est\xE1 tu lista de compra.`, "exito");
+        eleccion.clear();
+        pintarDias();
+        window.location.hash = `#lista/${idPlan}`;
+      } catch (error) {
+        if (mostrarErroresDelServidor(formulario, error, { fecha_inicio: campoInicio, fecha_fin: campoFin, dias: grupoMenu })) return;
+        if (error instanceof ApiError && error.status === 400) {
+          informarErrores(formulario, [
+            { campo: grupoMenu, mensaje: "Una de las recetas elegidas ya no existe. Actualic\xE9 el men\xFA; rev\xEDsalo y vuelve a crear el plan." }
+          ]);
+          mostrar();
+          return;
+        }
+        informarErrores(formulario, [{ campo: null, mensaje: error.message }]);
+      }
+    });
+  }
+
+  // ../recetas-fullstack/docs/js/vistas/lista.js
+  var lista_exports = {};
+  __export(lista_exports, {
+    iniciar: () => iniciar2,
+    mostrar: () => mostrar2
+  });
+  var formulario2 = document.getElementById("form-lista");
+  var campoPlan = document.getElementById("lista-plan");
+  var zonaRecientes = document.getElementById("lista-recientes");
+  var zonaTicket = document.getElementById("lista-ticket");
+  var planMostrado = null;
+  var controlador = null;
+  function iniciar2() {
+    validarEnVivo(campoPlan, () => validarIdPlan(campoPlan.value));
+    formulario2.addEventListener("submit", (evento) => {
+      evento.preventDefault();
+      const { valor, error } = validarIdPlan(campoPlan.value);
+      marcarError(campoPlan, error);
+      if (error) {
+        campoPlan.focus();
+        return;
+      }
+      const destino = `#lista/${valor}`;
+      if (window.location.hash === destino) cargar2(valor);
+      else window.location.hash = destino;
+    });
+  }
+  function mostrar2(idPlan) {
+    pintarRecientes(idPlan);
+    if (idPlan) {
+      campoPlan.value = String(idPlan);
+      marcarError(campoPlan, "");
+      cargar2(Number(idPlan));
+    } else if (!planMostrado) {
+      pintarSinPlan();
+    }
+  }
+  function pintarSinPlan() {
+    reemplazar(
+      zonaTicket,
+      el(
+        "div",
+        { class: "vacio-lista" },
+        el("p", { texto: "Escribe el n\xFAmero de un plan para ver su lista de compra." }),
+        el("p", {}, "\xBFA\xFAn no tienes uno? ", el("a", { href: "#plan", texto: "Arma tu plan semanal" }), ".")
+      )
+    );
+  }
+  async function cargar2(idPlan) {
+    controlador?.abort();
+    const propio = controlador = new AbortController();
+    zonaTicket.setAttribute("aria-busy", "true");
+    reemplazar(zonaTicket, el("p", { class: "cargando", texto: `Cargando la lista del plan ${idPlan}\u2026` }));
+    try {
+      const lista = await api.planes.listaDeCompra(idPlan, { signal: propio.signal });
+      planMostrado = idPlan;
+      pintarTicket(lista, idPlan);
+      pintarRecientes(idPlan);
+    } catch (error) {
+      if (esCancelacion(error)) return;
+      planMostrado = null;
+      if (error instanceof ApiError && error.status === 404) {
+        marcarError(campoPlan, `No existe un plan con el n\xFAmero ${idPlan}. Revisa el n\xFAmero o crea un plan nuevo.`);
+        pintarSinPlan();
+        campoPlan.focus();
+      } else {
+        reemplazar(
+          zonaTicket,
+          el(
+            "div",
+            { class: "estado-error" },
+            el("p", { texto: error.message }),
+            el("button", { type: "button", class: "boton", texto: "Reintentar", on: { click: () => cargar2(idPlan) } })
+          )
+        );
+      }
+    } finally {
+      if (controlador === propio) zonaTicket.removeAttribute("aria-busy");
+    }
+  }
+  function itemValido(item) {
+    const id = Number(item?.id_item);
+    return Number.isSafeInteger(id) && id > 0 && typeof item.ingrediente === "string";
+  }
+  function pintarTicket(lista, idPlan) {
+    const categorias2 = (Array.isArray(lista?.categorias) ? lista.categorias : []).map((c) => ({
+      nombre: typeof c?.nombre === "string" ? c.nombre : "Sin categor\xEDa",
+      items: (Array.isArray(c?.items) ? c.items : []).filter(itemValido)
+    })).filter((c) => c.items.length);
+    const total = categorias2.reduce((suma, c) => suma + c.items.length, 0);
+    const plan = buscarPlanReciente(idPlan);
+    const ticket = el(
+      "article",
+      { class: "ticket", "aria-labelledby": "ticket-titulo" },
+      el(
+        "header",
+        { class: "ticket-cabecera" },
+        el("h2", { id: "ticket-titulo", texto: "Lista de compra" }),
+        el("p", { class: "ticket-plan", texto: plan ? `Plan ${idPlan}, ${rangoTexto(plan.inicio, plan.fin)}` : `Plan ${idPlan}` }),
+        total ? [
+          el("progress", { class: "ticket-barra", max: total, value: 0, "aria-labelledby": "ticket-progreso" }),
+          el("p", { id: "ticket-progreso", class: "ticket-progreso", role: "status" })
+        ] : null
+      ),
+      total ? categorias2.map((categoria, i) => seccionCategoria(categoria, i)) : el("p", { class: "ticket-vacio", texto: "Este plan no tiene ingredientes. Revisa que sus recetas tengan ingredientes." }),
+      total ? el("footer", { class: "ticket-pie", texto: `${plural(total, "art\xEDculo")} en ${plural(categorias2.length, "categor\xEDa")}` }) : null
+    );
+    reemplazar(
+      zonaTicket,
+      el("div", { class: "ticket-papel" }, ticket),
+      total ? el(
+        "div",
+        { class: "ticket-acciones" },
+        el("button", { type: "button", class: "boton", texto: "Imprimir lista", on: { click: () => window.print() } })
+      ) : null
+    );
+    actualizarProgreso();
+  }
+  function seccionCategoria(categoria, indice) {
+    const idTitulo = `ticket-cat-${indice}`;
+    return el(
+      "section",
+      { class: "ticket-categoria", "aria-labelledby": idTitulo },
+      el("h3", { id: idTitulo, texto: categoria.nombre }),
+      el("ul", { class: "ticket-items" }, categoria.items.map(filaItem))
+    );
+  }
+  function filaItem(item) {
+    const id = Number(item.id_item);
+    const idCasilla = `ticket-item-${id}`;
+    const comprado = item.comprado === true;
+    const cantidad = `${numero(item.cantidad_total)} ${typeof item.unidad === "string" ? item.unidad : ""}`.trim();
+    const casilla = el("input", { type: "checkbox", id: idCasilla, checked: comprado });
+    const fila = el(
+      "li",
+      { class: `ticket-item${comprado ? " comprado" : ""}` },
+      casilla,
+      el(
+        "label",
+        { for: idCasilla },
+        el("span", { class: "item-nombre", texto: item.ingrediente }),
+        el("span", { class: "item-puntos", "aria-hidden": "true" }),
+        el("span", { class: "item-cantidad", texto: cantidad })
+      )
+    );
+    casilla.addEventListener("change", () => alternar(casilla, fila, id, item.ingrediente));
+    return fila;
+  }
+  async function alternar(casilla, fila, idItem, nombre) {
+    const comprado = casilla.checked;
+    if (fila.dataset.guardando === "si") {
+      casilla.checked = !comprado;
+      return;
+    }
+    fila.dataset.guardando = "si";
+    fila.classList.toggle("comprado", comprado);
+    actualizarProgreso();
+    try {
+      const actualizado = await api.itemsLista.marcarComprado(idItem, comprado);
+      if (actualizado?.comprado !== comprado) throw new ApiError(500, "El servidor no confirm\xF3 el cambio.");
+    } catch (error) {
+      casilla.checked = !comprado;
+      fila.classList.toggle("comprado", !comprado);
+      actualizarProgreso();
+      avisar(`No se guard\xF3 la marca de \xAB${nombre}\xBB. ${error.message}`, "error");
+    } finally {
+      delete fila.dataset.guardando;
+    }
+  }
+  function actualizarProgreso() {
+    const total = zonaTicket.querySelectorAll(".ticket-item").length;
+    const comprados = zonaTicket.querySelectorAll(".ticket-item.comprado").length;
+    const barra = zonaTicket.querySelector(".ticket-barra");
+    const texto = zonaTicket.querySelector(".ticket-progreso");
+    if (barra) barra.value = comprados;
+    if (texto) texto.textContent = total && comprados === total ? `Todo comprado: ${total} de ${total}` : `${comprados} de ${total} comprados`;
+  }
+  function pintarRecientes(idActivo) {
+    const planes = leerPlanesRecientes();
+    if (!planes.length) {
+      reemplazar(zonaRecientes, el("p", { class: "nota", texto: "Los planes que crees en este navegador aparecer\xE1n aqu\xED." }));
+      return;
+    }
+    reemplazar(
+      zonaRecientes,
+      el("h2", { class: "subtitulo", texto: "Tus planes recientes" }),
+      el(
+        "ul",
+        { class: "recientes" },
+        planes.map(
+          (p) => el(
+            "li",
+            {},
+            el(
+              "a",
+              { href: `#lista/${p.id}`, class: "reciente", "aria-current": Number(idActivo) === p.id ? "true" : null },
+              el("span", { class: "reciente-numero", texto: `Plan ${p.id}` }),
+              el("span", { class: "reciente-fechas", texto: rangoTexto(p.inicio, p.fin) })
+            )
+          )
+        )
+      ),
+      el("button", {
+        type: "button",
+        class: "boton-texto",
+        texto: "Borrar historial de planes",
+        on: {
+          click: () => {
+            olvidarPlanesRecientes();
+            pintarRecientes(idActivo);
+            avisar("Historial borrado de este navegador. Los planes siguen guardados en el servidor.", "info");
+          }
+        }
+      })
+    );
+  }
+
+  // ../recetas-fullstack/docs/js/vistas/recetas.js
+  var recetas_exports = {};
+  __export(recetas_exports, {
+    iniciar: () => iniciar3,
+    mostrar: () => mostrar3
+  });
+  var tituloVista = document.getElementById("titulo-recetas");
+  var formularioFiltros = document.getElementById("form-filtros-recetas");
+  var campoBusqueda = document.getElementById("recetas-buscar");
+  var filtroCategoria = document.getElementById("recetas-categoria");
+  var conteo = document.getElementById("recetas-conteo");
+  var zonaLista = document.getElementById("recetas-lista");
+  var botonNueva = document.getElementById("receta-nueva");
+  var dialogoDetalle = document.getElementById("dialogo-receta");
+  var detalleTitulo = document.getElementById("receta-detalle-titulo");
+  var detalleCuerpo = document.getElementById("receta-detalle-cuerpo");
+  var detalleEditar = document.getElementById("receta-detalle-editar");
+  var dialogoFormulario = document.getElementById("dialogo-receta-form");
+  var formulario3 = document.getElementById("form-receta");
+  var tituloFormulario = document.getElementById("receta-form-titulo");
+  var camposReceta = document.getElementById("receta-campos");
+  var campoNombre = document.getElementById("receta-nombre");
+  var campoDescripcion = document.getElementById("receta-descripcion");
+  var campoTiempo = document.getElementById("receta-tiempo");
+  var campoPorciones = document.getElementById("receta-porciones");
+  var campoCalorias = document.getElementById("receta-calorias");
+  var grupoIngredientes = document.getElementById("receta-ingredientes");
+  var listaFilas = document.getElementById("receta-ingredientes-filas");
+  var botonAgregarFila = document.getElementById("receta-agregar-ingrediente");
+  var botonGuardar = document.getElementById("receta-guardar");
+  var controladorBusqueda = null;
+  var esperaBusqueda = null;
+  var recetaEnDetalle = null;
+  var idEditando = null;
+  var hayCambios = false;
+  var ingredientesDisponibles = [];
+  var contadorFilas = 0;
+  var refrescarContadores = () => {
+  };
+  var validadores = {
+    nombre: () => validarNombre(campoNombre.value, { max: LIMITES.nombreReceta, vacio: "Escribe el nombre de la receta." }),
+    descripcion: () => validarDescripcion(campoDescripcion.value),
+    tiempo: () => validarEntero(campoTiempo.value, LIMITES.tiempo),
+    porciones: () => validarEntero(campoPorciones.value, LIMITES.porciones),
+    calorias: () => validarEntero(campoCalorias.value, LIMITES.calorias)
+  };
+  function iniciar3() {
+    campoBusqueda.addEventListener("input", () => {
+      clearTimeout(esperaBusqueda);
+      esperaBusqueda = setTimeout(buscar, CONFIG.ESPERA_BUSQUEDA_MS);
+    });
+    formularioFiltros.addEventListener("submit", (evento) => {
+      evento.preventDefault();
+      clearTimeout(esperaBusqueda);
+      buscar();
+    });
+    filtroCategoria.addEventListener("change", buscar);
+    botonNueva.addEventListener("click", () => abrirFormulario(null));
+    detalleEditar.addEventListener("click", () => {
+      const id = recetaEnDetalle?.id_receta;
+      dialogoDetalle.close();
+      if (id) abrirFormulario(id);
+    });
+    for (const boton of dialogoDetalle.querySelectorAll("[data-cerrar]")) {
+      boton.addEventListener("click", () => dialogoDetalle.close());
+    }
+    validarEnVivo(campoNombre, validadores.nombre);
+    validarEnVivo(campoDescripcion, validadores.descripcion);
+    validarEnVivo(campoTiempo, validadores.tiempo);
+    validarEnVivo(campoPorciones, validadores.porciones);
+    validarEnVivo(campoCalorias, validadores.calorias);
+    const contadorNombre = contadorDeCaracteres(campoNombre, document.getElementById("receta-nombre-contador"), LIMITES.nombreReceta);
+    const contadorDescripcion = contadorDeCaracteres(
+      campoDescripcion,
+      document.getElementById("receta-descripcion-contador"),
+      LIMITES.descripcion,
+      { multilinea: true }
+    );
+    refrescarContadores = () => {
+      contadorNombre();
+      contadorDescripcion();
+    };
+    botonAgregarFila.addEventListener("click", () => agregarFila()?.querySelector("select").focus());
+    formulario3.addEventListener("input", () => {
+      hayCambios = true;
+    });
+    formulario3.addEventListener("change", () => {
+      hayCambios = true;
+    });
+    formulario3.addEventListener("submit", guardar2);
+    for (const boton of dialogoFormulario.querySelectorAll("[data-cerrar]")) boton.addEventListener("click", cerrarFormulario);
+    dialogoFormulario.addEventListener("cancel", (evento) => {
+      evento.preventDefault();
+      cerrarFormulario();
+    });
+  }
+  async function mostrar3() {
+    await cargarFiltroCategorias();
+    await buscar();
+  }
+  async function cargarFiltroCategorias() {
+    try {
+      const categorias2 = await obtenerCategorias({ forzar: true });
+      const actual = filtroCategoria.value;
+      reemplazar(
+        filtroCategoria,
+        el("option", { value: "", texto: "Todas las categor\xEDas" }),
+        categorias2.map((c) => el("option", { value: c.id_categoria, texto: c.nombre, selected: String(c.id_categoria) === actual }))
+      );
+    } catch {
+    }
+  }
+  async function buscar() {
+    const q = limpiarBusqueda(campoBusqueda.value);
+    const categoria = /^[1-9]\d{0,9}$/.test(filtroCategoria.value) ? filtroCategoria.value : "";
+    controladorBusqueda?.abort();
+    const propio = controladorBusqueda = new AbortController();
+    zonaLista.setAttribute("aria-busy", "true");
+    try {
+      const recetas2 = await api.recetas.listar({ q, categoria }, { signal: propio.signal });
+      pintarLista(Array.isArray(recetas2) ? recetas2 : [], { q, categoria });
+    } catch (error) {
+      if (esCancelacion(error)) return;
+      conteo.textContent = "";
+      reemplazar(
+        zonaLista,
+        el(
+          "div",
+          { class: "estado-error" },
+          el("p", { texto: error.message }),
+          el("button", { type: "button", class: "boton", texto: "Reintentar", on: { click: buscar } })
+        )
+      );
+    } finally {
+      if (controladorBusqueda === propio) zonaLista.removeAttribute("aria-busy");
+    }
+  }
+  function pintarLista(recetas2, { q, categoria }) {
+    const nombreFiltro = categoria ? filtroCategoria.selectedOptions[0]?.textContent : "";
+    const conBusqueda = q ? ` con \xAB${q}\xBB` : "";
+    const conFiltro = nombreFiltro ? ` que usan ${nombreFiltro.toLowerCase()}` : "";
+    if (!recetas2.length) {
+      conteo.textContent = q || categoria ? `Ninguna receta${conBusqueda}${conFiltro}.` : "Todav\xEDa no hay recetas.";
+      reemplazar(
+        zonaLista,
+        el("p", {
+          class: "vacio",
+          texto: q || categoria ? "Prueba con otra palabra o quita el filtro de categor\xEDa." : "Crea la primera con el bot\xF3n \xABNueva receta\xBB."
+        })
+      );
+      return;
+    }
+    conteo.textContent = `${plural(recetas2.length, "receta")}${conBusqueda}${conFiltro}.`;
+    const encabezado = (texto, clase) => el("th", { scope: "col", role: "columnheader", class: clase, texto });
+    reemplazar(
+      zonaLista,
+      el(
+        "table",
+        { class: "tabla", role: "table" },
+        el("caption", { class: "sr-only", texto: "Recetas" }),
+        el(
+          "thead",
+          { role: "rowgroup" },
+          el(
+            "tr",
+            { role: "row" },
+            encabezado("Receta"),
+            encabezado("Tiempo", "num"),
+            encabezado("Porciones", "num"),
+            encabezado("Calor\xEDas", "num"),
+            el("th", { scope: "col", role: "columnheader", class: "celda-acciones" }, soloLector("Acciones"))
+          )
+        ),
+        el("tbody", { role: "rowgroup" }, recetas2.map(filaReceta))
+      )
+    );
+  }
+  function filaReceta(receta) {
+    const valor = (v, sufijo = "") => hayValor(v) ? `${numero(v)}${sufijo}` : "\u2014";
+    return el(
+      "tr",
+      { role: "row" },
+      el("td", { role: "cell" }, el("span", { class: "receta-nombre", texto: receta.nombre })),
+      el("td", { role: "cell", class: "num", datos: { etiqueta: "Tiempo" }, texto: valor(receta.tiempo_preparacion, " min") }),
+      el("td", { role: "cell", class: "num", datos: { etiqueta: "Porciones" }, texto: valor(receta.porciones) }),
+      el("td", { role: "cell", class: "num", datos: { etiqueta: "Calor\xEDas" }, texto: valor(receta.calorias_estimadas, " kcal") }),
+      el(
+        "td",
+        { role: "cell", class: "celda-acciones" },
+        botonFila("Ver", receta.nombre, () => verDetalle(receta.id_receta)),
+        botonFila("Editar", receta.nombre, () => abrirFormulario(receta.id_receta)),
+        botonFila("Eliminar", receta.nombre, () => eliminar(receta), { peligro: true })
+      )
+    );
+  }
+  async function verDetalle(id) {
+    recetaEnDetalle = null;
+    detalleTitulo.textContent = "Receta";
+    detalleEditar.hidden = true;
+    reemplazar(detalleCuerpo, el("p", { class: "cargando", texto: "Cargando receta\u2026" }));
+    dialogoDetalle.showModal();
+    try {
+      const receta = await api.recetas.obtener(id);
+      recetaEnDetalle = receta;
+      detalleTitulo.textContent = receta.nombre;
+      detalleEditar.hidden = false;
+      pintarDetalle(receta);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        reemplazar(detalleCuerpo, el("p", { texto: "Esta receta ya no existe. Puede que alguien la haya eliminado." }));
+        buscar();
+      } else {
+        reemplazar(detalleCuerpo, el("p", { class: "estado-error", texto: error.message }));
+      }
+    }
+  }
+  function pintarDetalle(receta) {
+    const ingredientes2 = Array.isArray(receta.ingredientes) ? receta.ingredientes : [];
+    const dato = (etiqueta, valor) => el("div", {}, el("dt", { texto: etiqueta }), el("dd", { texto: valor }));
+    reemplazar(
+      detalleCuerpo,
+      el(
+        "dl",
+        { class: "datos-receta" },
+        dato("Tiempo", hayValor(receta.tiempo_preparacion) ? `${numero(receta.tiempo_preparacion)} min` : "Sin dato"),
+        dato("Porciones", hayValor(receta.porciones) ? numero(receta.porciones) : "Sin dato"),
+        dato("Calor\xEDas", hayValor(receta.calorias_estimadas) ? `${numero(receta.calorias_estimadas)} kcal` : "Sin dato")
+      ),
+      // La descripción conserva sus saltos de línea con CSS (white-space), no con <br> ni HTML.
+      receta.descripcion ? el("p", { class: "receta-descripcion", texto: receta.descripcion }) : null,
+      el(
+        "section",
+        { "aria-labelledby": "receta-detalle-ingredientes" },
+        el("h3", { id: "receta-detalle-ingredientes", class: "subtitulo", texto: `Ingredientes (${ingredientes2.length})` }),
+        ingredientes2.length ? el(
+          "ul",
+          { class: "lista-ingredientes" },
+          ingredientes2.map(
+            (i) => el(
+              "li",
+              {},
+              el("span", { class: "ing-cantidad", texto: `${numero(i.cantidad)} ${i.unidad ?? ""}`.trim() }),
+              el("span", { class: "ing-nombre", texto: i.nombre })
+            )
+          )
+        ) : el("p", { class: "nota", texto: "Esta receta todav\xEDa no tiene ingredientes." })
+      )
+    );
+  }
+  async function abrirFormulario(id) {
+    idEditando = id ?? null;
+    formulario3.reset();
+    limpiarErrores(formulario3);
+    listaFilas.replaceChildren();
+    contadorFilas = 0;
+    tituloFormulario.textContent = idEditando ? "Editar receta" : "Nueva receta";
+    botonGuardar.textContent = idEditando ? "Guardar cambios" : "Crear receta";
+    camposReceta.disabled = true;
+    formulario3.setAttribute("aria-busy", "true");
+    dialogoFormulario.showModal();
+    try {
+      ingredientesDisponibles = await obtenerIngredientes({ forzar: true });
+      if (idEditando) {
+        llenarFormulario(await api.recetas.obtener(idEditando));
+      } else {
+        agregarFila();
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        dialogoFormulario.close();
+        avisar("Esa receta ya no existe. Puede que alguien la haya eliminado.", "error");
+        buscar();
+        return;
+      }
+      informarErrores(formulario3, [{ campo: null, mensaje: error.message }]);
+    } finally {
+      camposReceta.disabled = false;
+      formulario3.removeAttribute("aria-busy");
+    }
+    refrescarContadores();
+    actualizarBotonAgregar();
+    hayCambios = false;
+    campoNombre.focus();
+  }
+  function llenarFormulario(receta) {
+    campoNombre.value = receta.nombre ?? "";
+    campoDescripcion.value = receta.descripcion ?? "";
+    campoTiempo.value = receta.tiempo_preparacion ?? "";
+    campoPorciones.value = receta.porciones ?? "";
+    campoCalorias.value = receta.calorias_estimadas ?? "";
+    const ingredientes2 = Array.isArray(receta.ingredientes) ? receta.ingredientes : [];
+    for (const ing of ingredientes2) {
+      agregarFila({ id: ing.id_ingrediente, cantidad: Number(ing.cantidad), unidad: ing.unidad });
+    }
+    if (!ingredientes2.length) agregarFila();
+  }
+  async function cerrarFormulario() {
+    if (formulario3.dataset.enviando === "si") return;
+    if (hayCambios) {
+      const descartar = await confirmar({
+        titulo: "\xBFDescartar los cambios?",
+        mensaje: "Lo que escribiste en esta receta no se ha guardado.",
+        textoSi: "Descartar cambios",
+        textoNo: "Seguir editando"
+      });
+      if (!descartar) return;
+    }
+    hayCambios = false;
+    dialogoFormulario.close();
+  }
+  function opcionesIngredientes(seleccionado) {
+    const grupos = /* @__PURE__ */ new Map();
+    for (const ing of ingredientesDisponibles) {
+      const categoria = typeof ing.categoria_nombre === "string" ? ing.categoria_nombre : "Sin categor\xEDa";
+      if (!grupos.has(categoria)) grupos.set(categoria, []);
+      grupos.get(categoria).push(ing);
+    }
+    const ordenados = [...grupos.entries()].sort(([a], [b]) => a.localeCompare(b, "es"));
+    return [
+      el("option", { value: "", texto: "Elige un ingrediente" }),
+      ordenados.map(
+        ([categoria, lista]) => el(
+          "optgroup",
+          { label: categoria },
+          lista.map(
+            (ing) => el("option", { value: ing.id_ingrediente, texto: ing.nombre, selected: Number(seleccionado) === ing.id_ingrediente })
+          )
+        )
+      )
+    ];
+  }
+  function partesFila(fila) {
+    return {
+      selector: fila.querySelector(".fila-select"),
+      cantidad: fila.querySelector(".fila-cantidad"),
+      unidad: fila.querySelector(".fila-unidad")
+    };
+  }
+  function filaVacia(fila) {
+    const { selector, cantidad, unidad } = partesFila(fila);
+    return !selector.value && !limpiarTexto(cantidad.value) && !limpiarTexto(unidad.value);
+  }
+  function validarSelector(selector) {
+    if (!selector.value) return { valor: null, error: "Elige un ingrediente." };
+    const id = Number(selector.value);
+    if (!ingredientesDisponibles.some((i) => i.id_ingrediente === id)) {
+      return { valor: null, error: "Ese ingrediente ya no existe. Elige otro." };
+    }
+    const selectores = [...listaFilas.querySelectorAll(".fila-select")];
+    const anteriores = selectores.slice(0, selectores.indexOf(selector));
+    if (anteriores.some((otro) => otro.value === selector.value)) {
+      return { valor: null, error: "Este ingrediente ya est\xE1 en otra fila. Deja uno solo y suma las cantidades." };
+    }
+    return { valor: id, error: null };
+  }
+  function campoDeFila(texto, control) {
+    return el("div", { class: "campo" }, el("label", { for: control.id }, texto, el("span", { class: "sr-only fila-numero" })), control);
+  }
+  function agregarFila(datos = {}) {
+    if (listaFilas.children.length >= LIMITES.ingredientesPorReceta) {
+      marcarError(grupoIngredientes, `Una receta puede tener hasta ${LIMITES.ingredientesPorReceta} ingredientes.`);
+      return null;
+    }
+    const base = `receta-ing-${++contadorFilas}`;
+    const selector = el("select", { id: `${base}-ingrediente`, class: "fila-select" }, opcionesIngredientes(datos.id));
+    const cantidad = el("input", {
+      id: `${base}-cantidad`,
+      class: "fila-cantidad",
+      type: "text",
+      inputmode: "decimal",
+      autocomplete: "off",
+      value: hayValor(datos.cantidad) ? String(datos.cantidad) : null
+    });
+    const unidad = el("input", {
+      id: `${base}-unidad`,
+      class: "fila-unidad",
+      type: "text",
+      list: "unidades-comunes",
+      autocomplete: "off",
+      value: datos.unidad ?? null
+    });
+    const quitar = el("button", { type: "button", class: "boton-texto peligro fila-quitar" }, "Quitar", el("span", { class: "sr-only fila-quitar-detalle" }));
+    const fila = el(
+      "li",
+      { class: "fila-ingrediente" },
+      campoDeFila("Ingrediente", selector),
+      campoDeFila("Cantidad", cantidad),
+      campoDeFila("Unidad", unidad),
+      quitar
+    );
+    validarEnVivo(selector, () => validarSelector(selector));
+    validarEnVivo(cantidad, () => validarCantidad(cantidad.value));
+    validarEnVivo(unidad, () => validarUnidad(unidad.value));
+    cantidad.addEventListener("blur", () => {
+      const { valor, error } = validarCantidad(cantidad.value);
+      if (!error && cantidad.value.includes("/")) cantidad.value = String(valor);
+    });
+    quitar.addEventListener("click", () => quitarFila(fila));
+    listaFilas.append(fila);
+    renumerarFilas();
+    actualizarBotonAgregar();
+    return fila;
+  }
+  function quitarFila(fila) {
+    const siguiente2 = fila.nextElementSibling ?? fila.previousElementSibling;
+    fila.remove();
+    hayCambios = true;
+    renumerarFilas();
+    actualizarBotonAgregar();
+    marcarError(grupoIngredientes, "");
+    (siguiente2?.querySelector("select") ?? botonAgregarFila).focus();
+  }
+  function renumerarFilas() {
+    [...listaFilas.children].forEach((fila, i) => {
+      for (const span of fila.querySelectorAll(".fila-numero")) span.textContent = ` (fila ${i + 1})`;
+      fila.querySelector(".fila-quitar-detalle").textContent = ` fila ${i + 1}`;
+    });
+  }
+  function actualizarBotonAgregar() {
+    botonAgregarFila.hidden = listaFilas.children.length >= LIMITES.ingredientesPorReceta;
+  }
+  function recolectar() {
+    const errores = [];
+    const revisar = (campo, { valor, error }) => {
+      if (error) errores.push({ campo, mensaje: error });
+      else marcarError(campo, "");
+      return valor;
+    };
+    const datos = {
+      nombre: revisar(campoNombre, validadores.nombre()),
+      descripcion: revisar(campoDescripcion, validadores.descripcion()),
+      tiempo_preparacion: revisar(campoTiempo, validadores.tiempo()),
+      porciones: revisar(campoPorciones, validadores.porciones()),
+      calorias_estimadas: revisar(campoCalorias, validadores.calorias()),
+      ingredientes: []
+    };
+    let erroresEnFilas = false;
+    for (const fila of listaFilas.children) {
+      const { selector, cantidad, unidad } = partesFila(fila);
+      if (filaVacia(fila)) {
+        for (const campo of [selector, cantidad, unidad]) marcarError(campo, "");
+        continue;
+      }
+      const antes = errores.length;
+      const id = revisar(selector, validarSelector(selector));
+      const cant = revisar(cantidad, validarCantidad(cantidad.value));
+      const uni = revisar(unidad, validarUnidad(unidad.value));
+      if (errores.length > antes) erroresEnFilas = true;
+      else datos.ingredientes.push({ id_ingrediente: id, cantidad: cant, unidad: uni });
+    }
+    if (!datos.ingredientes.length && !erroresEnFilas) {
+      errores.push({ campo: grupoIngredientes, mensaje: "Agrega al menos un ingrediente: la lista de compra se arma con ellos." });
+    } else {
+      marcarError(grupoIngredientes, "");
+    }
+    return { datos, errores };
+  }
+  async function guardar2(evento) {
+    evento.preventDefault();
+    if (camposReceta.disabled) return;
+    const { datos, errores } = recolectar();
+    if (errores.length) {
+      informarErrores(formulario3, errores);
+      return;
+    }
+    ocultarResumen(formulario3);
+    const editando = idEditando;
+    const cuerpo = {
+      nombre: datos.nombre,
+      descripcion: datos.descripcion,
+      tiempo_preparacion: datos.tiempo_preparacion,
+      porciones: datos.porciones,
+      calorias_estimadas: datos.calorias_estimadas,
+      ingredientes: datos.ingredientes
+    };
+    if (!editando) cuerpo.id_usuario_creador = CONFIG.USUARIO_ACTUAL_ID;
+    await mientrasEnvia(formulario3, botonGuardar, editando ? "Guardando\u2026" : "Creando\u2026", async () => {
+      try {
+        if (editando) await api.recetas.actualizar(editando, cuerpo);
+        else await api.recetas.crear(cuerpo);
+        hayCambios = false;
+        dialogoFormulario.close();
+        avisar(editando ? `Cambios guardados en \xAB${datos.nombre}\xBB.` : `Receta \xAB${datos.nombre}\xBB creada.`, "exito");
+        invalidar("recetas");
+        buscar();
+      } catch (error) {
+        manejarErrorAlGuardar(error);
+      }
+    });
+  }
+  function manejarErrorAlGuardar(error) {
+    const mapa = {
+      nombre: campoNombre,
+      descripcion: campoDescripcion,
+      tiempo_preparacion: campoTiempo,
+      porciones: campoPorciones,
+      calorias_estimadas: campoCalorias,
+      ingredientes: grupoIngredientes
+    };
+    if (mostrarErroresDelServidor(formulario3, error, mapa)) return;
+    if (error instanceof ApiError) {
+      if (error.status === 409) {
+        informarErrores(formulario3, [{ campo: grupoIngredientes, mensaje: "Hay un ingrediente repetido. Deja cada ingrediente en una sola fila." }]);
+        return;
+      }
+      if (error.status === 404) {
+        hayCambios = false;
+        dialogoFormulario.close();
+        avisar("Esta receta ya no existe. Puede que alguien la haya eliminado.", "error");
+        buscar();
+        return;
+      }
+      if (error.status === 400) {
+        invalidar("ingredientes");
+        informarErrores(formulario3, [
+          { campo: grupoIngredientes, mensaje: "Uno de los ingredientes ya no existe. Cierra el formulario y \xE1brelo otra vez para actualizar la lista." }
+        ]);
+        return;
+      }
+    }
+    informarErrores(formulario3, [{ campo: null, mensaje: error.message }]);
+  }
+  async function eliminar(receta) {
+    const confirmado = await confirmar({
+      titulo: "Eliminar receta",
+      mensaje: `\xBFEliminar \xAB${receta.nombre}\xBB? Esta acci\xF3n no se puede deshacer.`,
+      textoSi: "Eliminar receta"
+    });
+    if (!confirmado) return;
+    try {
+      await api.recetas.eliminar(receta.id_receta);
+      avisar(`Receta \xAB${receta.nombre}\xBB eliminada.`, "exito");
+      invalidar("recetas");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 400) {
+        avisar(`No se puede eliminar \xAB${receta.nombre}\xBB porque est\xE1 en al menos un plan semanal.`, "error");
+      } else if (error instanceof ApiError && error.status === 404) {
+        avisar(`\xAB${receta.nombre}\xBB ya no exist\xEDa.`, "info");
+      } else {
+        avisar(error.message, "error");
+      }
+    }
+    await buscar();
+    tituloVista.focus();
+  }
+
+  // ../recetas-fullstack/docs/js/vistas/catalogo.js
+  var catalogo_exports = {};
+  __export(catalogo_exports, {
+    iniciar: () => iniciar4,
+    mostrar: () => mostrar4
+  });
+  var formCategoria = document.getElementById("form-categoria");
+  var campoCategoria = document.getElementById("categoria-nombre");
+  var botonCategoria = document.getElementById("categoria-crear");
+  var listaCategorias = document.getElementById("categorias-lista");
+  var formIngrediente = document.getElementById("form-ingrediente");
+  var tituloFormIngrediente = document.getElementById("ingrediente-form-titulo");
+  var campoIngrediente = document.getElementById("ingrediente-nombre");
+  var campoCategoriaIngrediente = document.getElementById("ingrediente-categoria");
+  var botonIngrediente = document.getElementById("ingrediente-guardar");
+  var botonCancelarEdicion = document.getElementById("ingrediente-cancelar");
+  var filtroTexto = document.getElementById("ingredientes-buscar");
+  var filtroCategoria2 = document.getElementById("ingredientes-filtro");
+  var conteoIngredientes = document.getElementById("ingredientes-conteo");
+  var zonaIngredientes = document.getElementById("ingredientes-lista");
+  var tituloVista2 = document.getElementById("titulo-ingredientes");
+  var categorias = [];
+  var ingredientes = [];
+  var idEditando2 = null;
+  function iniciar4() {
+    validarEnVivo(campoCategoria, validarCategoriaNueva);
+    formCategoria.addEventListener("submit", crearCategoria);
+    validarEnVivo(campoIngrediente, validarNombreIngrediente);
+    formIngrediente.addEventListener("submit", guardarIngrediente);
+    botonCancelarEdicion.addEventListener("click", () => {
+      salirDeEdicion();
+      campoIngrediente.focus();
+    });
+    filtroTexto.addEventListener("input", pintarIngredientes);
+    filtroCategoria2.addEventListener("change", pintarIngredientes);
+  }
+  async function mostrar4() {
+    await cargarTodo();
+  }
+  async function cargarTodo() {
+    zonaIngredientes.setAttribute("aria-busy", "true");
+    try {
+      [categorias, ingredientes] = await Promise.all([obtenerCategorias({ forzar: true }), obtenerIngredientes({ forzar: true })]);
+      pintarCategorias();
+      llenarSelectoresDeCategoria();
+      pintarIngredientes();
+    } catch (error) {
+      conteoIngredientes.textContent = "";
+      reemplazar(
+        zonaIngredientes,
+        el(
+          "div",
+          { class: "estado-error" },
+          el("p", { texto: error.message }),
+          el("button", { type: "button", class: "boton", texto: "Reintentar", on: { click: cargarTodo } })
+        )
+      );
+    } finally {
+      zonaIngredientes.removeAttribute("aria-busy");
+    }
+  }
+  function validarCategoriaNueva() {
+    const resultado = validarNombre(campoCategoria.value, { max: LIMITES.nombreCategoria, vacio: "Escribe el nombre de la categor\xEDa." });
+    if (resultado.error) return resultado;
+    const clave = claveComparacion(resultado.valor);
+    const existente = categorias.find((c) => claveComparacion(c.nombre) === clave);
+    if (existente) return { valor: null, error: `Ya existe la categor\xEDa \xAB${existente.nombre}\xBB.` };
+    return resultado;
+  }
+  function validarNombreIngrediente() {
+    const resultado = validarNombre(campoIngrediente.value, { max: LIMITES.nombreIngrediente, vacio: "Escribe el nombre del ingrediente." });
+    if (resultado.error) return resultado;
+    const clave = claveComparacion(resultado.valor);
+    const existente = ingredientes.find((i) => i.id_ingrediente !== idEditando2 && claveComparacion(i.nombre) === clave);
+    if (existente) return { valor: null, error: `Ya existe el ingrediente \xAB${existente.nombre}\xBB.` };
+    return resultado;
+  }
+  function validarCategoriaElegida() {
+    const valor = campoCategoriaIngrediente.value;
+    if (valor === "") return { valor: null, error: null };
+    const id = Number(valor);
+    if (!categorias.some((c) => c.id_categoria === id)) return { valor: null, error: "Esa categor\xEDa ya no existe. Elige otra." };
+    return { valor: id, error: null };
+  }
+  function pintarCategorias() {
+    if (!categorias.length) {
+      reemplazar(listaCategorias, el("li", { class: "vacio", texto: "Todav\xEDa no hay categor\xEDas." }));
+      return;
+    }
+    const porCategoria = /* @__PURE__ */ new Map();
+    for (const ing of ingredientes) porCategoria.set(ing.id_categoria, (porCategoria.get(ing.id_categoria) ?? 0) + 1);
+    reemplazar(
+      listaCategorias,
+      categorias.map((categoria) => {
+        const cantidad = porCategoria.get(categoria.id_categoria) ?? 0;
+        return el(
+          "li",
+          { class: "categoria" },
+          el("span", { class: "categoria-nombre", texto: categoria.nombre }),
+          el("span", { class: "categoria-conteo", texto: plural(cantidad, "ingrediente") }),
+          botonFila("Eliminar", `la categor\xEDa ${categoria.nombre}`, () => eliminarCategoria(categoria, cantidad), { peligro: true })
+        );
+      })
+    );
+  }
+  function llenarSelectoresDeCategoria() {
+    const opciones = () => categorias.map((c) => el("option", { value: c.id_categoria, texto: c.nombre }));
+    const elegidaFormulario = campoCategoriaIngrediente.value;
+    reemplazar(campoCategoriaIngrediente, el("option", { value: "", texto: "Sin categor\xEDa" }), opciones());
+    campoCategoriaIngrediente.value = categorias.some((c) => String(c.id_categoria) === elegidaFormulario) ? elegidaFormulario : "";
+    const elegidaFiltro = filtroCategoria2.value;
+    reemplazar(filtroCategoria2, el("option", { value: "", texto: "Todas" }), el("option", { value: "sin", texto: "Sin categor\xEDa" }), opciones());
+    const sigueExistiendo = elegidaFiltro === "sin" || categorias.some((c) => String(c.id_categoria) === elegidaFiltro);
+    filtroCategoria2.value = sigueExistiendo ? elegidaFiltro : "";
+  }
+  async function crearCategoria(evento) {
+    evento.preventDefault();
+    const { valor, error } = validarCategoriaNueva();
+    if (error) {
+      informarErrores(formCategoria, [{ campo: campoCategoria, mensaje: error }]);
+      return;
+    }
+    ocultarResumen(formCategoria);
+    await mientrasEnvia(formCategoria, botonCategoria, "A\xF1adiendo\u2026", async () => {
+      try {
+        await api.categorias.crear({ nombre: valor });
+        formCategoria.reset();
+        marcarError(campoCategoria, "");
+        avisar(`Categor\xEDa \xAB${valor}\xBB a\xF1adida.`, "exito");
+        invalidar("categorias");
+        await cargarTodo();
+        campoCategoria.focus();
+      } catch (err) {
+        if (mostrarErroresDelServidor(formCategoria, err, { nombre: campoCategoria })) return;
+        if (err instanceof ApiError && err.status === 409) {
+          informarErrores(formCategoria, [{ campo: campoCategoria, mensaje: "Ya existe una categor\xEDa con ese nombre." }]);
+          return;
+        }
+        informarErrores(formCategoria, [{ campo: null, mensaje: err.message }]);
+      }
+    });
+  }
+  async function eliminarCategoria(categoria, cantidad) {
+    let consecuencia = "";
+    if (cantidad === 1) consecuencia = " Su ingrediente quedar\xE1 sin categor\xEDa.";
+    else if (cantidad > 1) consecuencia = ` Sus ${cantidad} ingredientes quedar\xE1n sin categor\xEDa.`;
+    const confirmado = await confirmar({
+      titulo: "Eliminar categor\xEDa",
+      mensaje: `\xBFEliminar \xAB${categoria.nombre}\xBB?${consecuencia}`,
+      textoSi: "Eliminar categor\xEDa"
+    });
+    if (!confirmado) return;
+    try {
+      await api.categorias.eliminar(categoria.id_categoria);
+      avisar(`Categor\xEDa \xAB${categoria.nombre}\xBB eliminada.`, "exito");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) avisar(`\xAB${categoria.nombre}\xBB ya no exist\xEDa.`, "info");
+      else avisar(error.message, "error");
+    }
+    invalidar("categorias", "ingredientes");
+    await cargarTodo();
+    tituloVista2.focus();
+  }
+  function pintarIngredientes() {
+    const filtro = filtroCategoria2.value;
+    const texto = claveComparacion(filtroTexto.value);
+    const visibles = ingredientes.filter((ing) => {
+      if (filtro === "sin" && ing.id_categoria !== null) return false;
+      if (/^\d+$/.test(filtro) && ing.id_categoria !== Number(filtro)) return false;
+      return !texto || claveComparacion(ing.nombre).includes(texto);
+    });
+    if (!ingredientes.length) {
+      conteoIngredientes.textContent = "Todav\xEDa no hay ingredientes.";
+      reemplazar(zonaIngredientes);
+      return;
+    }
+    conteoIngredientes.textContent = visibles.length === ingredientes.length ? plural(ingredientes.length, "ingrediente") : `${plural(visibles.length, "ingrediente")} de ${ingredientes.length}`;
+    if (!visibles.length) {
+      reemplazar(zonaIngredientes, el("p", { class: "vacio", texto: "Ning\xFAn ingrediente coincide. Cambia el filtro o la b\xFAsqueda." }));
+      return;
+    }
+    reemplazar(
+      zonaIngredientes,
+      el(
+        "table",
+        { class: "tabla tabla-compacta", role: "table" },
+        el("caption", { class: "sr-only", texto: "Ingredientes" }),
+        el(
+          "thead",
+          { role: "rowgroup" },
+          el(
+            "tr",
+            { role: "row" },
+            el("th", { scope: "col", role: "columnheader", texto: "Ingrediente" }),
+            el("th", { scope: "col", role: "columnheader", texto: "Categor\xEDa" }),
+            el("th", { scope: "col", role: "columnheader", class: "celda-acciones" }, soloLector("Acciones"))
+          )
+        ),
+        el(
+          "tbody",
+          { role: "rowgroup" },
+          visibles.map(
+            (ing) => el(
+              "tr",
+              { role: "row", class: ing.id_ingrediente === idEditando2 ? "fila-editando" : null },
+              el("td", { role: "cell", texto: ing.nombre }),
+              el("td", {
+                role: "cell",
+                class: ing.categoria_nombre ? null : "sin-dato",
+                datos: { etiqueta: "Categor\xEDa" },
+                texto: ing.categoria_nombre ?? "Sin categor\xEDa"
+              }),
+              el(
+                "td",
+                { role: "cell", class: "celda-acciones" },
+                botonFila("Editar", ing.nombre, () => editarIngrediente(ing)),
+                botonFila("Eliminar", ing.nombre, () => eliminarIngrediente(ing), { peligro: true })
+              )
+            )
+          )
+        )
+      )
+    );
+  }
+  function editarIngrediente(ingrediente) {
+    idEditando2 = ingrediente.id_ingrediente;
+    tituloFormIngrediente.textContent = `Editar \xAB${ingrediente.nombre}\xBB`;
+    campoIngrediente.value = ingrediente.nombre;
+    campoCategoriaIngrediente.value = ingrediente.id_categoria ?? "";
+    botonIngrediente.textContent = "Guardar cambios";
+    botonCancelarEdicion.hidden = false;
+    formIngrediente.classList.add("editando");
+    marcarError(campoIngrediente, "");
+    marcarError(campoCategoriaIngrediente, "");
+    ocultarResumen(formIngrediente);
+    pintarIngredientes();
+    campoIngrediente.focus();
+  }
+  function salirDeEdicion() {
+    idEditando2 = null;
+    formIngrediente.reset();
+    tituloFormIngrediente.textContent = "Nuevo ingrediente";
+    botonIngrediente.textContent = "A\xF1adir ingrediente";
+    botonCancelarEdicion.hidden = true;
+    formIngrediente.classList.remove("editando");
+    marcarError(campoIngrediente, "");
+    marcarError(campoCategoriaIngrediente, "");
+    ocultarResumen(formIngrediente);
+    pintarIngredientes();
+  }
+  async function guardarIngrediente(evento) {
+    evento.preventDefault();
+    const nombre = validarNombreIngrediente();
+    const categoria = validarCategoriaElegida();
+    const errores = [];
+    if (nombre.error) errores.push({ campo: campoIngrediente, mensaje: nombre.error });
+    if (categoria.error) errores.push({ campo: campoCategoriaIngrediente, mensaje: categoria.error });
+    if (errores.length) {
+      informarErrores(formIngrediente, errores);
+      return;
+    }
+    ocultarResumen(formIngrediente);
+    const editando = idEditando2;
+    const cuerpo = { nombre: nombre.valor, id_categoria: categoria.valor };
+    await mientrasEnvia(formIngrediente, botonIngrediente, editando ? "Guardando\u2026" : "A\xF1adiendo\u2026", async () => {
+      try {
+        if (editando) await api.ingredientes.actualizar(editando, cuerpo);
+        else await api.ingredientes.crear(cuerpo);
+        avisar(editando ? `Cambios guardados en \xAB${nombre.valor}\xBB.` : `Ingrediente \xAB${nombre.valor}\xBB a\xF1adido.`, "exito");
+        salirDeEdicion();
+        invalidar("ingredientes");
+        await cargarTodo();
+        campoIngrediente.focus();
+      } catch (error) {
+        if (mostrarErroresDelServidor(formIngrediente, error, { nombre: campoIngrediente, id_categoria: campoCategoriaIngrediente })) return;
+        if (error instanceof ApiError && error.status === 404) {
+          avisar("Ese ingrediente ya no existe. Puede que alguien lo haya eliminado.", "error");
+          salirDeEdicion();
+          await cargarTodo();
+          return;
+        }
+        if (error instanceof ApiError && error.status === 400) {
+          informarErrores(formIngrediente, [{ campo: campoCategoriaIngrediente, mensaje: "Esa categor\xEDa ya no existe. Elige otra." }]);
+          invalidar("categorias");
+          await cargarTodo();
+          return;
+        }
+        informarErrores(formIngrediente, [{ campo: null, mensaje: error.message }]);
+      }
+    });
+  }
+  async function eliminarIngrediente(ingrediente) {
+    const confirmado = await confirmar({
+      titulo: "Eliminar ingrediente",
+      mensaje: `\xBFEliminar \xAB${ingrediente.nombre}\xBB? Esta acci\xF3n no se puede deshacer.`,
+      textoSi: "Eliminar ingrediente"
+    });
+    if (!confirmado) return;
+    try {
+      await api.ingredientes.eliminar(ingrediente.id_ingrediente);
+      avisar(`Ingrediente \xAB${ingrediente.nombre}\xBB eliminado.`, "exito");
+      if (idEditando2 === ingrediente.id_ingrediente) salirDeEdicion();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 400) {
+        avisar(`No se puede eliminar \xAB${ingrediente.nombre}\xBB porque se usa en una receta o en una lista de compra.`, "error");
+      } else if (error instanceof ApiError && error.status === 404) {
+        avisar(`\xAB${ingrediente.nombre}\xBB ya no exist\xEDa.`, "info");
+      } else {
+        avisar(error.message, "error");
+      }
+    }
+    invalidar("ingredientes");
+    await cargarTodo();
+    tituloVista2.focus();
+  }
+
+  // ../recetas-fullstack/docs/js/app.js
+  var NOMBRE_APP = "Planificador de recetas";
+  var VISTAS = {
+    plan: { modulo: plan_exports, titulo: "Plan semanal" },
+    lista: { modulo: lista_exports, titulo: "Lista de compra" },
+    recetas: { modulo: recetas_exports, titulo: "Recetas" },
+    ingredientes: { modulo: catalogo_exports, titulo: "Ingredientes y categor\xEDas" }
+  };
+  var RUTA = /^#(plan|lista|recetas|ingredientes)(?:\/([1-9]\d{0,8}))?$/;
+  function navegar({ enfocar: enfocar2 }) {
+    const coincidencia = RUTA.exec(window.location.hash);
+    if (!coincidencia) {
+      history.replaceState(null, "", "#plan");
+      navegar({ enfocar: enfocar2 });
+      return;
+    }
+    const [, nombre, parametro = null] = coincidencia;
+    for (const clave of Object.keys(VISTAS)) {
+      document.getElementById(`vista-${clave}`).hidden = clave !== nombre;
+    }
+    for (const enlace of document.querySelectorAll(".navegacion a")) {
+      if (enlace.getAttribute("href") === `#${nombre}`) enlace.setAttribute("aria-current", "page");
+      else enlace.removeAttribute("aria-current");
+    }
+    document.title = `${VISTAS[nombre].titulo} | ${NOMBRE_APP}`;
+    VISTAS[nombre].modulo.mostrar(parametro);
+    if (enfocar2) document.getElementById(`titulo-${nombre}`)?.focus();
+  }
+  function arrancar() {
+    for (const { modulo } of Object.values(VISTAS)) modulo.iniciar();
+    iniciarIndicadorConexion(async () => {
+      try {
+        await api.salud();
+      } catch {
+      }
+    });
+    document.getElementById("saltar").addEventListener("click", (evento) => {
+      evento.preventDefault();
+      document.querySelector(".vista:not([hidden]) h1")?.focus();
+    });
+    window.addEventListener("hashchange", () => navegar({ enfocar: true }));
+    navegar({ enfocar: false });
+  }
+  window.addEventListener("unhandledrejection", (evento) => {
+    if (esCancelacion(evento.reason)) {
+      evento.preventDefault();
+      return;
+    }
+    console.error(evento.reason);
+    avisar("Algo sali\xF3 mal en la p\xE1gina. Si el problema sigue, rec\xE1rgala.", "error");
+  });
+  arrancar();
+})();
+</script>
+</body>
+</html>
